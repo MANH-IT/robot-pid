@@ -160,12 +160,18 @@ class RobotLink(object):
                 age_s = time.monotonic() - self._telemetry_monotonic
             pose = self.odometry.pose.copy()
             distance = self.odometry.total_distance_m
+            velocity = (
+                self.odometry.last_vx,
+                self.odometry.last_vy,
+                self.odometry.last_omega,
+            )
             return {
                 "connected": self._connected,
                 "error": self._error,
                 "telemetry": telemetry,
                 "age_s": age_s,
                 "pose": pose,
+                "velocity": velocity,
                 "distance_m": distance,
                 "mode": self._mode,
                 "target_velocity": self._target_velocity,

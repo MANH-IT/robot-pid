@@ -33,6 +33,7 @@ Robot di động 4 bánh Mecanum điều khiển phân tầng:
 │   │   ├── config.py
 │   │   ├── kinematics.py
 │   │   ├── odometry.py
+│   │   ├── odometry_map.py   # quỹ đạo X-Y, viewport, thống kê cho tab BẢN ĐỒ
 │   │   ├── protocol.py
 │   │   ├── link.py
 │   │   ├── serial_link.py
@@ -66,6 +67,9 @@ pip install -r requirements-dev.txt
 python3 main.py --sim
 ```
 
+Trên Linux, nếu nhãn hiện chữ dạng `\uXXXX`, Tk đang thiếu Xft. Với Conda, thay Tk bằng bản Xft:
+`conda install --no-deps -c conda-forge "tk=8.6.13=xft_h2e05e87_1"`.
+
 Phím tắt: `W/S` tiến-lùi, `A/D` đi ngang, `Q/E` xoay, `Space` dừng khẩn cấp
 (phím hoạt động cả khi focus ở slider/ô nhập; có Caps Lock/IME cũng nhận).
 Tab **RPM trực tiếp** gửi 4 RPM riêng và chỉnh PID online.
@@ -83,6 +87,9 @@ file JSON nằm trong `~/.config/robot-pid/profiles` (đổi bằng `$ROBOT_PID_
 Nạp hồ sơ sẽ gửi luôn PID/dead-zone xuống robot và đổi theme nếu khác.
 Biểu đồ RPM có **tạm dừng**, zoom 2–30 s, pan theo thời gian, cursor đọc RPM,
 overlay setpoint nét đứt và xuất **PNG/CSV** đúng vùng đang xem (PNG dùng Pillow).
+Tab **BẢN ĐỒ** vẽ quỹ đạo X-Y từ odometry: lưới tỷ lệ bằng nhau, robot Mecanum +
+hướng/vector vận tốc, displacement và tổng quãng đường; có pan/zoom/fit, bám robot,
+bật/tắt lưới, xóa trail (không reset odometry) và xuất CSV/PNG.
 Card **KẾT NỐI** có ô IP/port, nút **Dò ESP** (UDP broadcast) và **Kết nối lại** ngay
 trong app. Tab **NHẬT KÝ** lọc theo mức (Info/Cảnh báo/Lỗi), tự cuộn, copy và xuất
 toàn bộ telemetry ra CSV.

@@ -19,6 +19,7 @@ from .profiles import (
     profiles_dir,
     save_profile,
 )
+from .odometry_map import MapViewport, TrajectoryHistory, body_to_world_velocity
 from .pulse import analyze_step, build_plan
 from .theme import PALETTES, THEME_NAMES, contrast_fg
 from .ui_prefs import load_prefs, save_prefs
@@ -111,6 +112,15 @@ class RobotGUI(object):
         self._last_connected = None
         self._last_fresh = False
         self._toast_after = None
+        self._trajectory = TrajectoryHistory()
+        self._map_view = MapViewport()
+        self._map_canvas = None
+        self._map_drawn_count = 0
+        self._map_fit_pending = False
+        self._map_follow = True
+        self._map_show_grid = True
+        self._map_drag = None
+        self._map_drag_moved = False
 
         self.root = tk.Tk()
         self.root.title("Mecanum Control Center")
@@ -124,20 +134,31 @@ class RobotGUI(object):
         self._log_filter_var.trace_add("write", lambda *_: self._render_log())
 
         families = set(tkfont.families(self.root))
-        # Prioritize fonts that support Vietnamese diacritics
-        self.font_family = (
-            "Arial"
-            if "Arial" in families
-            else "Times New Roman" if "Times New Roman" in families
-            else "Segoe UI" if "Segoe UI" in families
-            else "DejaVu Sans"
+        default_family = tkfont.nametofont("TkDefaultFont").actual("family")
+        self.font_family = self._pick_font(
+            families,
+            (
+                "Arial",
+                "Segoe UI",
+                "Ubuntu",
+                "DejaVu Sans",
+                "Noto Sans",
+                "Liberation Sans",
+                "Times New Roman",
+            ),
+            default_family,
         )
-        self.mono_family = (
-            "Consolas"
-            if "Consolas" in families
-            else "DejaVu Sans Mono"
-            if "DejaVu Sans Mono" in families
-            else "Courier New"
+        self.mono_family = self._pick_font(
+            families,
+            (
+                "Consolas",
+                "DejaVu Sans Mono",
+                "Ubuntu Mono",
+                "Noto Sans Mono",
+                "Liberation Mono",
+                "Courier New",
+            ),
+            default_family,
         )
 
         self._build_style()
@@ -152,6 +173,11 @@ class RobotGUI(object):
         if onboarding and not self._prefs.get("onboarding_done"):
             self._onboarding_after = self.root.after(150, self._show_onboarding)
         self.root.after(50, self._tick)
+
+    @staticmethod
+    def _pick_font(families, candidates, fallback):
+        """Chọn font đầu tiên có sẵn và hỗ trợ tiếng Việt."""
+        return next((name for name in candidates if name in families), fallback)
 
     def _build_style(self):
         """Thiết lập style Tkinter (theme, màu sắc, font)"""
@@ -1055,6 +1081,7 @@ class RobotGUI(object):
         if self._pulse_plan:
             self._draw_pulse_chart()
         self._update_motion_labels()
+        self._map_draw_full()
 
     def _build_body(self):
         """Xây dựng body: left (connection, motion, odometry), center (drive, telemetry), right (tabs)"""
@@ -1081,12 +1108,15 @@ class RobotGUI(object):
         self.notebook = ttk.Notebook(right)
         self.notebook.pack(fill="both", expand=True)
         calibration_tab = tk.Frame(self.notebook, bg=BG)
+        map_tab = tk.Frame(self.notebook, bg=BG)
         pulse_tab = tk.Frame(self.notebook, bg=BG)
         log_tab = tk.Frame(self.notebook, bg=BG)
         self.notebook.add(calibration_tab, text="HIỆU CHUẨN")
+        self.notebook.add(map_tab, text="BẢN ĐỒ")
         self.notebook.add(pulse_tab, text="XUNG")
         self.notebook.add(log_tab, text="NHẬT KÝ")
         self._build_calibration_tab(calibration_tab)
+        self._build_map_tab(map_tab)
         self._build_pulse_tab(pulse_tab)
         self._build_log_tab(log_tab)
 
@@ -2864,6 +2894,815 @@ class RobotGUI(object):
             return
         self._log("Đã xuất ảnh biểu đồ %s" % path)
 
+    def _build_map_tab(self, parent):
+        """Tab bản đồ odometry: công cụ, thống kê và canvas X-Y."""
+        card, body = self._card(parent, "BẢN ĐỒ ODOMETRY", "quỹ đạo X-Y")
+        card.pack(fill="both", expand=True)
+
+        tools = tk.Frame(body, bg=CARD)
+        tools.pack(fill="x")
+        self._button(
+            tools, "−", lambda: self._map_zoom(1.0 / 1.25), size=9,
+            width=2, padx=2, pady=3,
+        ).pack(side="left")
+        self._button(
+            tools, "+", lambda: self._map_zoom(1.25), size=9,
+            width=2, padx=2, pady=3,
+        ).pack(side="left", padx=(4, 0))
+        self._button(
+            tools, "Fit", self._map_fit, size=9, padx=7, pady=3,
+        ).pack(side="left", padx=(6, 0))
+        self.map_follow_var = tk.BooleanVar(value=self._map_follow)
+        tk.Checkbutton(
+            tools,
+            text="Bám robot",
+            variable=self.map_follow_var,
+            command=self._map_follow_changed,
+            bg=CARD,
+            fg=TEXT,
+            activebackground=CARD,
+            activeforeground=TEXT,
+            selectcolor=INPUT,
+            font=(self.font_family, 9),
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+        ).pack(side="left", padx=(8, 0))
+        self.map_grid_var = tk.BooleanVar(value=self._map_show_grid)
+        tk.Checkbutton(
+            tools,
+            text="Lưới",
+            variable=self.map_grid_var,
+            command=self._map_grid_changed,
+            bg=CARD,
+            fg=TEXT,
+            activebackground=CARD,
+            activeforeground=TEXT,
+            selectcolor=INPUT,
+            font=(self.font_family, 9),
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+        ).pack(side="left", padx=(6, 0))
+
+        actions = tk.Frame(body, bg=CARD)
+        actions.pack(fill="x", pady=(6, 0))
+        self._button(
+            actions, "Xóa trail", self._map_reset_trail, size=9, padx=8, pady=3,
+        ).pack(side="left")
+        self._button(
+            actions, "CSV", self._map_export_csv, size=9, padx=8, pady=3,
+        ).pack(side="left", padx=(5, 0))
+        self._button(
+            actions, "PNG", self._map_export_png, size=9, padx=8, pady=3,
+        ).pack(side="left", padx=(5, 0))
+
+        stats = tk.Frame(body, bg=CARD_ALT, highlightbackground=BORDER, highlightthickness=1)
+        stats.pack(fill="x", pady=(8, 0))
+        inner = tk.Frame(stats, bg=CARD_ALT)
+        inner.pack(fill="x", padx=8, pady=6)
+        self.map_pose_var = tk.StringVar(value="x +0.000 m   y +0.000 m   θ +0.0°")
+        self.map_motion_var = tk.StringVar(value="dời điểm đầu 0.000 m · tổng 0.000 m")
+        self.map_velocity_var = tk.StringVar(value="vx +0.00  vy +0.00 m/s  ω +0.0°/s")
+        self.map_trail_var = tk.StringVar(value="trail 0.000 m · 0 mẫu")
+        self._label(
+            inner, "", size=9, mono=True, textvariable=self.map_pose_var, bg=CARD_ALT,
+        ).pack(anchor="w")
+        self._label(
+            inner, "", size=9, mono=True, color=MUTED,
+            textvariable=self.map_motion_var, bg=CARD_ALT,
+        ).pack(anchor="w", pady=(2, 0))
+        self._label(
+            inner, "", size=9, mono=True, color=PURPLE,
+            textvariable=self.map_velocity_var, bg=CARD_ALT,
+        ).pack(anchor="w", pady=(2, 0))
+        self._label(
+            inner, "", size=8, mono=True, color=DIM,
+            textvariable=self.map_trail_var, bg=CARD_ALT,
+        ).pack(anchor="w", pady=(2, 0))
+
+        self._map_canvas = tk.Canvas(
+            body,
+            bg=CHART_BG,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            bd=0,
+            cursor="fleur",
+        )
+        self._map_canvas.pack(fill="both", expand=True, pady=(8, 0))
+        self._map_canvas.bind("<Configure>", self._on_map_configure)
+        self._map_canvas.bind("<ButtonPress-1>", self._on_map_press)
+        self._map_canvas.bind("<B1-Motion>", self._on_map_drag)
+        self._map_canvas.bind("<ButtonRelease-1>", self._on_map_release)
+        self._map_canvas.bind("<MouseWheel>", self._on_map_wheel)
+        self._map_canvas.bind("<Button-4>", self._on_map_wheel)
+        self._map_canvas.bind("<Button-5>", self._on_map_wheel)
+        self._map_canvas.bind("<Double-Button-1>", lambda _event: self._map_fit())
+        self._label(
+            body,
+            "Kéo để pan · lăn chuột để zoom · nhấp đúp để fit",
+            size=8,
+            color=DIM,
+        ).pack(anchor="w", pady=(4, 0))
+
+    def _map_canvas_size(self):
+        canvas = self._map_canvas
+        if canvas is None:
+            return 0, 0
+        try:
+            if not canvas.winfo_exists():
+                return 0, 0
+            return canvas.winfo_width(), canvas.winfo_height()
+        except tk.TclError:
+            return 0, 0
+
+    def _on_map_configure(self, event):
+        if event.width < 20 or event.height < 20:
+            return
+        self._map_view.set_size(event.width, event.height)
+        self._map_draw_full()
+
+    def _update_map(self, snapshot):
+        """Cập nhật trail từ snapshot; canvas chỉ vẽ khi đang hiển thị."""
+        pose = snapshot["pose"]
+        velocity = snapshot.get("velocity", (0.0, 0.0, 0.0))
+        previous_distance = self._trajectory.statistics()["total_distance_m"]
+        if snapshot["distance_m"] + 1e-6 < previous_distance:
+            # Odometry vừa được reset: gốc tọa độ đổi, trail cũ không còn đúng.
+            self._trajectory.reset_trail(
+                time.monotonic(),
+                pose.x,
+                pose.y,
+                pose.theta,
+                velocity[0],
+                velocity[1],
+                velocity[2],
+                distance_m=snapshot["distance_m"],
+            )
+            self._log("Odometry được reset — đã đặt lại trail bản đồ")
+        else:
+            self._trajectory.update(
+                time.monotonic(),
+                pose.x,
+                pose.y,
+                pose.theta,
+                velocity[0],
+                velocity[1],
+                velocity[2],
+                distance_m=snapshot["distance_m"],
+            )
+        self._map_update_stats()
+        width, height = self._map_canvas_size()
+        if width < 20 or height < 20:
+            return
+        self._map_view.set_size(width, height)
+        if self._trajectory.redraw_required:
+            self._map_draw_full()
+            return
+        if self._map_follow and self._map_follow_needs_recenter(pose):
+            self._map_view.center_on(pose.x, pose.y)
+            self._map_draw_full()
+            return
+        self._map_draw_incremental()
+
+    def _map_update_stats(self):
+        if not hasattr(self, "map_pose_var"):
+            return
+        stats = self._trajectory.statistics()
+        self.map_pose_var.set(
+            "x %+.3f m   y %+.3f m   θ %+.1f°"
+            % (stats["x"], stats["y"], math.degrees(stats["theta"]))
+        )
+        self.map_motion_var.set(
+            "dời điểm đầu %.3f m · tổng %.3f m"
+            % (stats["displacement_m"], stats["total_distance_m"])
+        )
+        self.map_velocity_var.set(
+            "vx %+.2f  vy %+.2f m/s  ω %+.1f°/s"
+            % (stats["vx"], stats["vy"], math.degrees(stats["omega"]))
+        )
+        self.map_trail_var.set(
+            "trail %.3f m · %d mẫu"
+            % (stats["trail_distance_m"], stats["samples"])
+        )
+
+    def _map_follow_needs_recenter(self, pose):
+        view = self._map_view
+        if view.width < 20 or view.height < 20:
+            return False
+        screen_x, screen_y = view.world_to_screen(pose.x, pose.y)
+        return not (
+            view.width * 0.22 <= screen_x <= view.width * 0.78
+            and view.height * 0.22 <= screen_y <= view.height * 0.78
+        )
+
+    def _map_set_follow(self, value):
+        self._map_follow = bool(value)
+        if hasattr(self, "map_follow_var"):
+            self.map_follow_var.set(self._map_follow)
+
+    def _map_follow_changed(self):
+        self._map_follow = bool(self.map_follow_var.get())
+        current = self._trajectory.current
+        if self._map_follow and current is not None:
+            self._map_view.center_on(current.x, current.y)
+        self._map_draw_full()
+
+    def _map_grid_changed(self):
+        self._map_show_grid = bool(self.map_grid_var.get())
+        self._map_draw_full()
+
+    def _map_zoom(self, factor):
+        self._map_view.zoom(factor)
+        self._map_draw_full()
+
+    def _map_fit(self):
+        self._map_set_follow(False)
+        self._map_fit_pending = True
+        self._map_draw_full()
+        self._log("Đã fit bản đồ vào toàn bộ quỹ đạo")
+
+    def _map_reset_trail(self):
+        snapshot = self.link.snapshot()
+        current = self._trajectory.current
+        if current is not None:
+            self._trajectory.reset_trail(
+                time.monotonic(),
+                current.x,
+                current.y,
+                current.theta,
+                current.vx,
+                current.vy,
+                current.omega,
+                distance_m=current.distance_m,
+            )
+            self._map_view.center_on(current.x, current.y)
+        else:
+            pose = snapshot["pose"]
+            velocity = snapshot.get("velocity", (0.0, 0.0, 0.0))
+            self._trajectory.reset_trail(
+                time.monotonic(),
+                pose.x,
+                pose.y,
+                pose.theta,
+                velocity[0],
+                velocity[1],
+                velocity[2],
+                distance_m=snapshot["distance_m"],
+            )
+            self._map_view.center_on(pose.x, pose.y)
+        self._map_fit_pending = False
+        self._map_set_follow(True)
+        self._map_draw_full()
+        self._log("Đã xóa trail bản đồ (không reset odometry)")
+        self._toast("Đã xóa trail bản đồ", "success")
+
+    def _on_map_press(self, event):
+        self._map_drag = (event.x, event.y)
+        self._map_drag_moved = False
+
+    def _on_map_drag(self, event):
+        if self._map_drag is None:
+            return
+        last_x, last_y = self._map_drag
+        dx = event.x - last_x
+        dy = event.y - last_y
+        if abs(dx) + abs(dy) < 1:
+            return
+        if not self._map_drag_moved:
+            self._map_drag_moved = True
+            self._map_set_follow(False)
+        self._map_view.pan_pixels(dx, dy)
+        self._map_drag = (event.x, event.y)
+        self._map_draw_full()
+
+    def _on_map_release(self, _event):
+        self._map_drag = None
+
+    def _on_map_wheel(self, event):
+        if getattr(event, "num", None) == 4:
+            factor = 1.2
+        elif getattr(event, "num", None) == 5:
+            factor = 1.0 / 1.2
+        elif getattr(event, "delta", 0) > 0:
+            factor = 1.2
+        else:
+            factor = 1.0 / 1.2
+        self._map_view.zoom(factor, (event.x, event.y))
+        self._map_draw_full()
+
+    def _map_draw_full(self):
+        width, height = self._map_canvas_size()
+        if width < 20 or height < 20:
+            return
+        view = self._map_view
+        view.set_size(width, height)
+        if self._map_fit_pending:
+            fit_points = self._trajectory.points
+            origin = self._trajectory.start
+            if origin is not None and origin not in fit_points:
+                fit_points.append(origin)
+            view.fit(fit_points, padding=32.0)
+            self._map_fit_pending = False
+
+        canvas = self._map_canvas
+        canvas.delete("all")
+        canvas.configure(bg=CHART_BG)
+        self._map_draw_grid()
+        points = list(self._trajectory)
+        if len(points) >= 2:
+            coords = []
+            for point in points:
+                coords.extend(view.world_to_screen(point.x, point.y))
+            canvas.create_line(*coords, fill=ACCENT, width=2, tags=("trail",))
+        elif not points:
+            canvas.create_text(
+                width / 2.0,
+                height / 2.0,
+                text="Chưa có dữ liệu odometry",
+                fill=DIM,
+                font=(self.font_family, 9),
+            )
+        self._map_draw_start()
+        self._map_draw_robot()
+        self._map_draw_scale_bar()
+        self._map_drawn_count = len(points)
+        self._trajectory.consume_redraw()
+
+    def _map_draw_incremental(self):
+        points = list(self._trajectory)
+        if len(points) < self._map_drawn_count:
+            self._map_draw_full()
+            return
+        if len(points) > self._map_drawn_count:
+            start = max(0, self._map_drawn_count - 1)
+            coords = []
+            for point in points[start:]:
+                coords.extend(self._map_view.world_to_screen(point.x, point.y))
+            if len(coords) >= 4:
+                self._map_canvas.create_line(
+                    *coords, fill=ACCENT, width=2, tags=("trail",)
+                )
+            self._map_drawn_count = len(points)
+        self._map_draw_robot()
+
+    def _map_draw_grid(self):
+        canvas = self._map_canvas
+        view = self._map_view
+        if not self._map_show_grid:
+            return
+        step = self._map_grid_step(view.pixels_per_m)
+        if step <= 0.0:
+            return
+        min_x, max_y = view.screen_to_world(0, 0)
+        max_x, min_y = view.screen_to_world(view.width, view.height)
+        start_x = math.ceil(min_x / step) * step
+        start_y = math.ceil(min_y / step) * step
+        count_x = int((max_x - start_x) / step) + 1
+        count_y = int((max_y - start_y) / step) + 1
+        if count_x > 200 or count_y > 200:
+            return
+        for index in range(count_x):
+            value = start_x + index * step
+            screen_x, _ = view.world_to_screen(value, 0.0)
+            is_axis = abs(value) < step * 0.01
+            canvas.create_line(
+                screen_x, 0, screen_x, view.height,
+                fill=MUTED if is_axis else TROUGH,
+                width=1,
+                tags=("grid",),
+            )
+            canvas.create_text(
+                screen_x + 2,
+                view.height - 5,
+                text=self._map_tick_text(value),
+                fill=DIM,
+                font=(self.font_family, 7),
+                anchor="sw",
+                tags=("grid",),
+            )
+        for index in range(count_y):
+            value = start_y + index * step
+            _, screen_y = view.world_to_screen(0.0, value)
+            is_axis = abs(value) < step * 0.01
+            canvas.create_line(
+                0, screen_y, view.width, screen_y,
+                fill=MUTED if is_axis else TROUGH,
+                width=1,
+                tags=("grid",),
+            )
+            canvas.create_text(
+                5,
+                screen_y - 1,
+                text=self._map_tick_text(value),
+                fill=DIM,
+                font=(self.font_family, 7),
+                anchor="w",
+                tags=("grid",),
+            )
+
+    def _map_draw_start(self):
+        start = self._trajectory.start
+        if start is None:
+            return
+        screen_x, screen_y = self._map_view.world_to_screen(start.x, start.y)
+        self._map_canvas.create_oval(
+            screen_x - 4, screen_y - 4, screen_x + 4, screen_y + 4,
+            fill=GREEN, outline=CHART_BG, width=1, tags=("start",),
+        )
+        self._map_canvas.create_text(
+            screen_x + 7, screen_y, text="S",
+            fill=GREEN, font=(self.font_family, 8, "bold"), anchor="w",
+            tags=("start",),
+        )
+
+    def _map_draw_robot(self):
+        canvas = self._map_canvas
+        if canvas is None:
+            return
+        canvas.delete("robot")
+        canvas.delete("displacement")
+        point = self._trajectory.current
+        if point is None:
+            return
+        geometry = self._map_robot_geometry(point)
+        if geometry is None:
+            return
+
+        start = self._trajectory.start
+        if start is not None:
+            start_x, start_y = self._map_view.world_to_screen(start.x, start.y)
+            if math.hypot(start_x - geometry["center"][0], start_y - geometry["center"][1]) > 2:
+                canvas.create_line(
+                    start_x, start_y, geometry["center"][0], geometry["center"][1],
+                    fill=MUTED, width=1, dash=(4, 3), tags=("displacement",),
+                )
+
+        canvas.create_polygon(
+            geometry["body"], fill=CARD_ALT, outline=ACCENT, width=2,
+            tags=("robot",),
+        )
+        for polygon, color in geometry["wheels"]:
+            canvas.create_polygon(
+                polygon, fill=color, outline=CHART_BG, width=1, tags=("robot",),
+            )
+        canvas.create_line(
+            geometry["heading"][0], geometry["heading"][1],
+            fill=GREEN, width=2, arrow=tk.LAST, tags=("robot",),
+        )
+        velocity = geometry["velocity"]
+        if velocity is not None:
+            start_point, end_point, speed = velocity
+            canvas.create_line(
+                start_point[0], start_point[1], end_point[0], end_point[1],
+                fill=PURPLE, width=2, arrow=tk.LAST, tags=("robot",),
+            )
+            canvas.create_text(
+                end_point[0] + 5,
+                end_point[1] - 5,
+                text="v %.2f" % speed,
+                fill=PURPLE,
+                font=(self.font_family, 8),
+                anchor="sw",
+                tags=("robot",),
+            )
+        center_x, center_y = geometry["center"]
+        canvas.create_oval(
+            center_x - 2, center_y - 2, center_x + 2, center_y + 2,
+            fill=ACCENT, outline="", tags=("robot",),
+        )
+
+    def _map_robot_geometry(self, point, view=None):
+        view = self._map_view if view is None else view
+        scale = view.pixels_per_m
+        center_x, center_y = view.world_to_screen(point.x, point.y)
+        theta = point.theta
+        forward_x, forward_y = math.cos(theta), -math.sin(theta)
+        left_x, left_y = -math.sin(theta), -math.cos(theta)
+
+        body_length = max(20.0, (self.config.wheelbase_m + 0.10) * scale)
+        body_width = max(14.0, (self.config.track_width_m + 0.08) * scale)
+
+        def corner(forward, left):
+            return (
+                center_x + forward_x * forward + left_x * left,
+                center_y + forward_y * forward + left_y * left,
+            )
+
+        body = [
+            corner(body_length / 2.0, body_width / 2.0),
+            corner(body_length / 2.0, -body_width / 2.0),
+            corner(-body_length / 2.0, -body_width / 2.0),
+            corner(-body_length / 2.0, body_width / 2.0),
+        ]
+        wheel_length = max(5.0, 0.07 * scale)
+        wheel_width = max(3.0, 0.025 * scale)
+        offset_forward = body_length * 0.28
+        offset_left = body_width * 0.36
+        wheels = []
+        for front, side in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            wheel_center = corner(offset_forward * front, offset_left * side)
+            wheel = [
+                (
+                    wheel_center[0] + forward_x * wheel_length / 2.0 + left_x * wheel_width / 2.0,
+                    wheel_center[1] + forward_y * wheel_length / 2.0 + left_y * wheel_width / 2.0,
+                ),
+                (
+                    wheel_center[0] + forward_x * wheel_length / 2.0 - left_x * wheel_width / 2.0,
+                    wheel_center[1] + forward_y * wheel_length / 2.0 - left_y * wheel_width / 2.0,
+                ),
+                (
+                    wheel_center[0] - forward_x * wheel_length / 2.0 - left_x * wheel_width / 2.0,
+                    wheel_center[1] - forward_y * wheel_length / 2.0 - left_y * wheel_width / 2.0,
+                ),
+                (
+                    wheel_center[0] - forward_x * wheel_length / 2.0 + left_x * wheel_width / 2.0,
+                    wheel_center[1] - forward_y * wheel_length / 2.0 + left_y * wheel_width / 2.0,
+                ),
+            ]
+            index = (0 if front > 0 else 2) + (0 if side > 0 else 1)
+            wheels.append((wheel, WHEEL_COLORS[index]))
+
+        heading_length = max(body_length * 0.95, body_length / 2.0 + 9.0)
+        heading = (
+            (
+                center_x + forward_x * body_length * 0.05,
+                center_y + forward_y * body_length * 0.05,
+            ),
+            (
+                center_x + forward_x * heading_length,
+                center_y + forward_y * heading_length,
+            ),
+        )
+
+        velocity = None
+        speed = math.hypot(point.vx, point.vy)
+        if speed > 0.01:
+            world_vx, world_vy = body_to_world_velocity(point.vx, point.vy, point.theta)
+            delta_x = world_vx * scale
+            delta_y = -world_vy * scale
+            raw_length = math.hypot(delta_x, delta_y)
+            if raw_length > 1e-9:
+                length = min(100.0, max(12.0, raw_length))
+                unit_x = delta_x / raw_length
+                unit_y = delta_y / raw_length
+                velocity = (
+                    (center_x, center_y),
+                    (center_x + unit_x * length, center_y + unit_y * length),
+                    speed,
+                )
+        return {
+            "center": (center_x, center_y),
+            "body": body,
+            "wheels": wheels,
+            "heading": heading,
+            "velocity": velocity,
+        }
+
+    def _map_draw_scale_bar(self):
+        geometry = self._map_scale_bar_geometry(self._map_view)
+        if geometry is None:
+            return
+        x0, y0, x1, y1, text = geometry
+        self._map_canvas.create_line(
+            x0, y0, x1, y1, fill=MUTED, width=2, tags=("grid",)
+        )
+        self._map_canvas.create_text(
+            (x0 + x1) / 2.0, y0 - 4, text=text,
+            fill=MUTED, font=(self.font_family, 8), anchor="s", tags=("grid",),
+        )
+
+    def _map_scale_bar_geometry(self, view=None):
+        view = self._map_view if view is None else view
+        if view.width < 40 or view.height < 40:
+            return None
+        step = self._map_grid_step(view.pixels_per_m, target_px=72.0)
+        length = step * view.pixels_per_m
+        if length > view.width * 0.5:
+            return None
+        x1 = view.width - 16.0
+        y1 = view.height - 20.0
+        return (x1 - length, y1, x1, y1, "%g m" % step)
+
+    @staticmethod
+    def _map_grid_step(pixels_per_m, target_px=64.0):
+        if not math.isfinite(pixels_per_m) or pixels_per_m <= 0.0:
+            return 1.0
+        raw = target_px / pixels_per_m
+        power = 10.0 ** math.floor(math.log10(raw))
+        for factor in (1.0, 2.0, 5.0, 10.0):
+            if raw <= factor * power + 1e-12:
+                return factor * power
+        return 10.0 * power
+
+    @staticmethod
+    def _map_tick_text(value):
+        return "%g" % round(float(value), 6)
+
+    def _map_export_csv(self):
+        if len(self._trajectory) == 0:
+            self._log("Chưa có dữ liệu bản đồ để xuất CSV", "warn")
+            self._toast("Chưa có dữ liệu bản đồ", "warn")
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Xuất quỹ đạo CSV",
+            defaultextension=".csv",
+            filetypes=(("CSV", "*.csv"), ("Tất cả", "*.*")),
+            initialfile="odometry-map.csv",
+        )
+        if not path:
+            return
+        try:
+            points = self._trajectory.points
+            start_s = points[0].t_s
+            with open(path, "w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(
+                    (
+                        "elapsed_s",
+                        "x_m",
+                        "y_m",
+                        "heading_deg",
+                        "vx_m_s",
+                        "vy_m_s",
+                        "omega_rad_s",
+                        "total_distance_m",
+                    )
+                )
+                for point in points:
+                    writer.writerow(
+                        (
+                            "%.3f" % (point.t_s - start_s),
+                            "%.6f" % point.x,
+                            "%.6f" % point.y,
+                            "%.3f" % math.degrees(point.theta),
+                            "%.6f" % point.vx,
+                            "%.6f" % point.vy,
+                            "%.6f" % point.omega,
+                            "%.6f" % point.distance_m,
+                        )
+                    )
+        except OSError as exc:
+            self._log("Không xuất được CSV: %s" % exc, "error")
+            self._toast("Không xuất được CSV", "error")
+            return
+        self._log("Đã xuất quỹ đạo CSV %s" % path)
+        self._toast("Đã xuất CSV", "success")
+
+    def _map_export_png(self):
+        try:
+            from PIL import Image  # noqa: F401
+        except ImportError:
+            self._log("Cần Pillow để xuất PNG: pip install Pillow", "warn")
+            self._toast("Cần cài Pillow để xuất PNG", "warn")
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Xuất ảnh bản đồ",
+            defaultextension=".png",
+            filetypes=(("PNG", "*.png"), ("Tất cả", "*.*")),
+            initialfile="odometry-map.png",
+        )
+        if not path:
+            return
+        try:
+            image = self._map_render_image(1200, 800)
+            image.save(path, "PNG")
+        except Exception as exc:
+            self._log("Không xuất được ảnh bản đồ: %s" % exc, "error")
+            self._toast("Không xuất được PNG", "error")
+            return
+        self._log("Đã xuất ảnh bản đồ %s" % path)
+        self._toast("Đã xuất PNG", "success")
+
+    def _map_render_image(self, width, height):
+        from PIL import Image, ImageDraw
+
+        view = self._map_view.copy()
+        old_width = view.width
+        old_height = view.height
+        if old_width < 20 or old_height < 20:
+            old_width = width
+            old_height = height
+            view.pixels_per_m = 100.0
+        factor = min(float(width) / old_width, float(height) / old_height)
+        view.set_size(width, height)
+        view.pixels_per_m = min(
+            MapViewport.MAX_SCALE,
+            max(MapViewport.MIN_SCALE, view.pixels_per_m * factor),
+        )
+
+        image = Image.new("RGB", (width, height), CHART_BG)
+        draw = ImageDraw.Draw(image)
+        self._map_pil_grid(draw, view, width, height)
+
+        points = list(self._trajectory)
+        if len(points) >= 2:
+            draw.line(
+                [view.world_to_screen(point.x, point.y) for point in points],
+                fill=ACCENT,
+                width=3,
+                joint="curve",
+            )
+        elif not points:
+            draw.text((width / 2.0 - 60, height / 2.0), "No odometry data", fill=DIM)
+
+        start = self._trajectory.start
+        if start is not None:
+            start_x, start_y = view.world_to_screen(start.x, start.y)
+            draw.ellipse(
+                (start_x - 5, start_y - 5, start_x + 5, start_y + 5),
+                fill=GREEN,
+                outline=CHART_BG,
+            )
+            draw.text((start_x + 7, start_y - 6), "S", fill=GREEN)
+
+        point = self._trajectory.current
+        if point is not None:
+            geometry = self._map_robot_geometry(point, view)
+            if geometry is not None:
+                draw.polygon(geometry["body"], fill=CARD_ALT, outline=ACCENT)
+                for polygon, color in geometry["wheels"]:
+                    draw.polygon(polygon, fill=color, outline=CHART_BG)
+                heading_start, heading_end = geometry["heading"]
+                draw.line((heading_start, heading_end), fill=GREEN, width=3)
+                self._map_pil_arrow_head(draw, heading_start, heading_end, GREEN, 9)
+                velocity = geometry["velocity"]
+                if velocity is not None:
+                    start_point, end_point, speed = velocity
+                    draw.line((start_point, end_point), fill=PURPLE, width=3)
+                    self._map_pil_arrow_head(draw, start_point, end_point, PURPLE, 9)
+                    draw.text(
+                        (end_point[0] + 5, end_point[1] - 14),
+                        "v %.2f" % speed,
+                        fill=PURPLE,
+                    )
+                center_x, center_y = geometry["center"]
+                draw.ellipse(
+                    (center_x - 2, center_y - 2, center_x + 2, center_y + 2),
+                    fill=ACCENT,
+                )
+
+        geometry = self._map_scale_bar_geometry(view)
+        if geometry is not None:
+            x0, y0, x1, y1, text = geometry
+            draw.line((x0, y0, x1, y1), fill=MUTED, width=2)
+            draw.text(((x0 + x1) / 2.0 - 10, y0 - 14), text, fill=MUTED)
+        draw.text(
+            (14, 10),
+            "ODOMETRY MAP - total %.3f m - displacement %.3f m"
+            % (
+                self._trajectory.statistics()["total_distance_m"],
+                self._trajectory.statistics()["displacement_m"],
+            ),
+            fill=TEXT,
+        )
+        return image
+
+    def _map_pil_grid(self, draw, view, width, height):
+        if not self._map_show_grid:
+            return
+        step = self._map_grid_step(view.pixels_per_m)
+        min_x, max_y = view.screen_to_world(0, 0)
+        max_x, min_y = view.screen_to_world(width, height)
+        start_x = math.ceil(min_x / step) * step
+        start_y = math.ceil(min_y / step) * step
+        count_x = int((max_x - start_x) / step) + 1
+        count_y = int((max_y - start_y) / step) + 1
+        if count_x > 200 or count_y > 200:
+            return
+        for index in range(count_x):
+            value = start_x + index * step
+            screen_x, _ = view.world_to_screen(value, 0.0)
+            color = MUTED if abs(value) < step * 0.01 else TROUGH
+            draw.line((screen_x, 0, screen_x, height), fill=color, width=1)
+            draw.text((screen_x + 2, height - 16), self._map_tick_text(value), fill=DIM)
+        for index in range(count_y):
+            value = start_y + index * step
+            _, screen_y = view.world_to_screen(0.0, value)
+            color = MUTED if abs(value) < step * 0.01 else TROUGH
+            draw.line((0, screen_y, width, screen_y), fill=color, width=1)
+            draw.text((5, screen_y - 12), self._map_tick_text(value), fill=DIM)
+
+    @staticmethod
+    def _map_pil_arrow_head(draw, start, end, color, size):
+        delta_x = end[0] - start[0]
+        delta_y = end[1] - start[1]
+        length = math.hypot(delta_x, delta_y)
+        if length < 1e-6:
+            return
+        unit_x = delta_x / length
+        unit_y = delta_y / length
+        base_x = end[0] - unit_x * size
+        base_y = end[1] - unit_y * size
+        perp_x = -unit_y * size * 0.55
+        perp_y = unit_x * size * 0.55
+        draw.polygon(
+            (end, (base_x + perp_x, base_y + perp_y), (base_x - perp_x, base_y - perp_y)),
+            fill=color,
+        )
+
     def _tick(self):
         """Cập nhật GUI mỗi 50 ms: status, telemetry, odometry, chart"""
         snapshot = self.link.snapshot()
@@ -3004,6 +3843,7 @@ class RobotGUI(object):
             % (pose.x, pose.y, math.degrees(pose.theta))
         )
         self.distance_var.set("quãng đường %.3f m" % snapshot["distance_m"])
+        self._update_map(snapshot)
         self.footer_var.set(
             "Mô phỏng · lệnh %d Hz" % int(1.0 / max(self.config.command_period_s, 1e-6))
             if self.simulated
