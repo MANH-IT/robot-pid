@@ -7,31 +7,37 @@ import time
 import tkinter as tk
 import tkinter.font as tkfont
 from collections import deque
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from .discovery import discover
+from .profiles import (
+    ProfileError,
+    default_path,
+    list_profiles,
+    load_profile,
+    make_profile,
+    profiles_dir,
+    save_profile,
+)
 from .pulse import analyze_step, build_plan
+from .theme import PALETTES, THEME_NAMES, contrast_fg
+from .ui_prefs import load_prefs, save_prefs
+
+_PALETTE_NAME = "light"
 
 
-BG = "#ffffff"
-HEADER_BG = "#ffffff"
-PANEL = "#f6f8fa"
-CARD = "#ffffff"
-CARD_ALT = "#f3f6f9"
-BORDER = "#d0d7de"
-TEXT = "#1f2328"
-MUTED = "#57606a"
-DIM = "#67717b"
-ACCENT = "#0969da"
-ACCENT_HOVER = "#0550ae"
-GREEN = "#1a7f37"
-YELLOW = "#f57c00"
-RED = "#cf222e"
-PURPLE = "#8250df"
-INPUT = "#ffffff"
-TROUGH = "#eaeef2"
-CHART_BG = "#ffffff"
-WHEEL_COLORS = ("#e53935", "#1565c0", "#f6c026", "#00838f")
+def set_theme(name):
+    """Nạp palette vào biến module; widget mới sẽ dùng màu mới."""
+    global _PALETTE_NAME
+    _PALETTE_NAME = name if name in PALETTES else "light"
+    globals().update(PALETTES[_PALETTE_NAME])
+
+
+def current_theme():
+    return _PALETTE_NAME
+
+
+set_theme("light")
 
 DIRECTION_KEYS = {
     "w": "forward",
@@ -54,7 +60,16 @@ class RobotGUI(object):
     - Hiển thị telemetry, odometry, biểu đồ
     - Điều khiển chuyển động, PWM thủ công, PID online
     - E-STOP khẩn cấp, log"""
-    def __init__(self, link, config, simulated=False):
+    def __init__(self, link, config, simulated=False, theme="light", onboarding=True):
+        set_theme(theme)
+        self.theme_name = current_theme()
+        self._prefs = load_prefs()
+        self._onboarding_window = None
+        self._onboarding_after = None
+        self._onboarding_hide_var = None
+        self._onboarding = onboarding
+        self._profiles_window = None
+        self._profile_items = []
         self.link = link
         self.config = config
         self.simulated = simulated
@@ -63,10 +78,17 @@ class RobotGUI(object):
         self.rpm_labels = []
         self.sp_labels = []
         self.wheel_bars = []
-        self.history = deque(maxlen=220)
+        self.history = deque(maxlen=600)
+        self.history_times = deque(maxlen=600)
+        self.history_setpoints = deque(maxlen=600)
         self._last_telemetry_t = None
         self._last_error = ""
         self._chart_limit = 120.0
+        self._chart_windows = (2.0, 5.0, 10.0, 20.0, 30.0)
+        self._chart_window_s = 10.0
+        self._chart_offset_s = 0.0
+        self._chart_paused = False
+        self._chart_cursor_x = None
         self._estop_blink = True
         self._estop_button_color = GREEN
         self._pulse_active = False
@@ -85,16 +107,21 @@ class RobotGUI(object):
         self._log_entries = deque(maxlen=3000)
         self._discover_running = False
         self._discover_result = None
+        self._banner_visible = False
+        self._last_connected = None
+        self._last_fresh = False
+        self._toast_after = None
 
         self.root = tk.Tk()
         self.root.title("Mecanum Control Center")
         self.root.geometry("1260x820")
         self.root.minsize(1120, 720)
         self.root.configure(bg=BG)
-        self.root.grid_rowconfigure(1, weight=1)
+        self.root.grid_rowconfigure(2, weight=1)
         self.root.grid_columnconfigure(0, weight=1)
         self._log_filter_var = tk.StringVar(value="Tất cả")
         self._log_follow_var = tk.BooleanVar(value=True)
+        self._log_filter_var.trace_add("write", lambda *_: self._render_log())
 
         families = set(tkfont.families(self.root))
         # Prioritize fonts that support Vietnamese diacritics
@@ -115,10 +142,15 @@ class RobotGUI(object):
 
         self._build_style()
         self._build_header()
+        self._build_banner()
         self._build_body()
         self._build_footer()
+        self._build_toast()
         self._bind_keys()
+        self._log("Giao diện sẵn sàng")
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        if onboarding and not self._prefs.get("onboarding_done"):
+            self._onboarding_after = self.root.after(150, self._show_onboarding)
         self.root.after(50, self._tick)
 
     def _build_style(self):
@@ -128,6 +160,11 @@ class RobotGUI(object):
             style.theme_use("clam")
         except tk.TclError:
             pass
+        # Popdown của Combobox không theo ttk style, phải set qua option database.
+        self.root.option_add("*TCombobox*Listbox.background", INPUT)
+        self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", contrast_fg(ACCENT))
         style.configure(".", font=(self.font_family, 10), background=BG, foreground=TEXT)
         style.configure("TEntry", font=(self.font_family, 10))
         style.configure("TSpinbox", font=(self.font_family, 10))
@@ -186,9 +223,12 @@ class RobotGUI(object):
         )
 
     def _label(self, parent, text, size=10, color=TEXT, bold=False, mono=False, bg=None, **kwargs):
-        """Tạo label Tkinter với font và màu sắc"""
+        """Tạo label Tkinter với font và màu sắc.
+
+        Cỡ chữ tối thiểu là 9 pt để đảm bảo khả năng đọc (WCAG)."""
         family = self.mono_family if mono else self.font_family
         weight = "bold" if bold else "normal"
+        size = max(int(size), 9)
         if bg is None:
             try:
                 bg = parent.cget("bg")
@@ -207,12 +247,15 @@ class RobotGUI(object):
                 bold=True, padx=12, pady=7, **kwargs):
         """Tạo button Tkinter với palette màu"""
         palettes = {
-            "neutral": (CARD_ALT, "#e7edf3", TEXT),
-            "accent": (ACCENT, ACCENT_HOVER, "#ffffff"),
-            "danger": (RED, "#a40e26", "#ffffff"),
-            "success": (GREEN, "#116329", "#ffffff"),
+            "neutral": (CARD_ALT, NEUTRAL_HOVER),
+            "accent": (ACCENT, ACCENT_HOVER),
+            "danger": (RED, RED_HOVER),
+            "success": (GREEN, GREEN_HOVER),
         }
-        normal, hover, foreground = palettes.get(kind, palettes["neutral"])
+        normal, hover = palettes.get(kind, palettes["neutral"])
+        # Chọn chữ trắng/đậm theo nền để luôn đạt tương phản, kể cả dark mode.
+        foreground = contrast_fg(normal)
+        size = max(int(size), 9)
         options = dict(
             text=text,
             command=command,
@@ -306,9 +349,10 @@ class RobotGUI(object):
         )
         self.pin_label.pack(side="left", padx=(8, 0))
         self.age_var = tk.StringVar(value="telemetry --")
-        self._label(line, "", size=9, color=DIM, bg=HEADER_BG, textvariable=self.age_var).pack(
-            side="left", padx=(12, 0)
+        self.age_label = self._label(
+            line, "", size=9, color=DIM, bg=HEADER_BG, textvariable=self.age_var
         )
+        self.age_label.pack(side="left", padx=(12, 0))
 
         badges = tk.Frame(status, bg=HEADER_BG)
         badges.pack(anchor="w", pady=(5, 0))
@@ -317,20 +361,21 @@ class RobotGUI(object):
             badges,
             textvariable=self.mode_var,
             bg=CARD_ALT,
-            fg=ACCENT,
+            fg=ACCENT_TEXT,
             padx=10,
             pady=3,
-            font=(self.font_family, 8, "bold"),
+            font=(self.font_family, 9, "bold"),
         )
         self.mode_badge.pack(side="left")
+        transport_bg = YELLOW if self.simulated else GREEN
         self.transport_badge = tk.Label(
             badges,
             text=self.config.transport_label,
-            bg=YELLOW if self.simulated else GREEN,
-            fg="#ffffff",
+            bg=transport_bg,
+            fg=contrast_fg(transport_bg),
             padx=10,
             pady=3,
-            font=(self.font_family, 8, "bold"),
+            font=(self.font_family, 9, "bold"),
         )
         self.transport_badge.pack(side="left", padx=(8, 0))
 
@@ -343,11 +388,678 @@ class RobotGUI(object):
             width=12,
             pady=11,
         ).pack(side="right")
+        self.theme_button = self._button(
+            inner,
+            self._theme_button_text(),
+            self._toggle_theme,
+            size=9,
+            padx=10,
+            pady=9,
+        )
+        self.theme_button.pack(side="right", padx=(0, 8))
+        self._button(
+            inner, "HỒ SƠ", self._open_profiles, size=9, padx=10, pady=9
+        ).pack(side="right", padx=(0, 8))
+
+    def _build_banner(self):
+        """Banner cảnh báo mất kết nối / telemetry cũ, kèm nút kết nối lại."""
+        self._banner_bg = BANNER_BG
+        self._banner_visible = False
+        self.banner = tk.Frame(
+            self.root, bg=self._banner_bg, highlightbackground=WARN, highlightthickness=1
+        )
+        self.banner.grid(row=1, column=0, sticky="ew", padx=16, pady=(8, 0))
+        self.banner.grid_remove()
+
+        inner = tk.Frame(self.banner, bg=self._banner_bg)
+        inner.pack(fill="x", padx=12, pady=8)
+        dot = tk.Canvas(
+            inner, width=12, height=12, bg=self._banner_bg, highlightthickness=0
+        )
+        dot.pack(side="left")
+        dot.create_oval(2, 2, 10, 10, fill=WARN, outline="")
+        self.banner_var = tk.StringVar(value="")
+        tk.Label(
+            inner,
+            textvariable=self.banner_var,
+            bg=self._banner_bg,
+            fg=TEXT,
+            font=(self.font_family, 9, "bold"),
+            anchor="w",
+            justify="left",
+        ).pack(side="left", padx=(8, 12), fill="x", expand=True)
+        self.banner_button = self._button(
+            inner,
+            "Kết nối lại ngay",
+            self._reconnect_now,
+            kind="accent",
+            size=9,
+            padx=10,
+            pady=4,
+        )
+        self.banner_button.pack(side="right")
+        if self.config.transport != "tcp":
+            self.banner_button.pack_forget()
+
+    def _set_banner(self, text):
+        """Hiện/ẩn banner; chỉ cập nhật widget khi trạng thái đổi để tránh nhấp nháy."""
+        if text:
+            if not self._banner_visible:
+                self.banner.grid()
+                self._banner_visible = True
+            self.banner_var.set(text)
+        elif self._banner_visible:
+            self.banner.grid_remove()
+            self._banner_visible = False
+
+    def _build_toast(self):
+        """Toast nổi ở góc dưới-phải cho các sự kiện kết nối."""
+        self.toast = tk.Label(
+            self.root,
+            text="",
+            bg=TEXT,
+            fg=contrast_fg(TEXT),
+            font=(self.font_family, 9, "bold"),
+            padx=14,
+            pady=8,
+        )
+
+    def _toast(self, message, kind="info", duration_ms=3000):
+        """Hiện thông báo tạm thời (info/success/warn/error)."""
+        backgrounds = {
+            "info": TEXT,
+            "success": GREEN,
+            "warn": WARN,
+            "error": RED,
+        }
+        bg = backgrounds.get(kind, backgrounds["info"])
+        self.toast.configure(text=message, bg=bg, fg=contrast_fg(bg))
+        self.toast.place(relx=1.0, rely=1.0, anchor="se", x=-18, y=-18)
+        self.toast.lift()
+        if self._toast_after is not None:
+            self.root.after_cancel(self._toast_after)
+        self._toast_after = self.root.after(duration_ms, self._hide_toast)
+
+    def _hide_toast(self):
+        self._toast_after = None
+        self.toast.place_forget()
+
+    def _reconnect_now(self):
+        """Buộc kết nối lại ngay từ banner (chỉ link TCP hỗ trợ)."""
+        if self.link.reconnect():
+            self._log("Yêu cầu kết nối lại…")
+            self._toast("Đang kết nối lại…", "info")
+        else:
+            self._log("Link không hỗ trợ kết nối lại; kiểm tra cáp/cổng", "warn")
+
+    def _theme_button_text(self):
+        return "NỀN TỐI" if self.theme_name == "light" else "NỀN SÁNG"
+
+    def _toggle_theme(self):
+        """Chuyển light/dark và dựng lại widget, giữ nguyên giá trị UI."""
+        name = "dark" if self.theme_name == "light" else "light"
+        self._apply_theme(name)
+        label = "Tối" if name == "dark" else "Sáng"
+        self._log("Đã chuyển giao diện: %s" % label)
+        self._toast("Giao diện: %s" % label, "info")
+
+    def _show_onboarding(self):
+        """Hiện hướng dẫn 3 bước trong cửa sổ modal (lần chạy đầu)."""
+        self._onboarding_after = None
+        if self._onboarding_window is not None:
+            try:
+                if self._onboarding_window.winfo_exists():
+                    self._onboarding_window.lift()
+                    return
+            except tk.TclError:
+                pass
+
+        window = tk.Toplevel(self.root)
+        self._onboarding_window = window
+        window.title("Bắt đầu nhanh")
+        window.configure(bg=BG)
+        window.resizable(False, False)
+        window.transient(self.root)
+        window.protocol("WM_DELETE_WINDOW", self._close_onboarding)
+        window.bind("<Escape>", lambda event: self._close_onboarding())
+
+        shell = tk.Frame(window, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        shell.pack(fill="both", expand=True, padx=1, pady=1)
+        head = tk.Frame(shell, bg=CARD)
+        head.pack(fill="x", padx=22, pady=(18, 4))
+        tk.Frame(head, bg=ACCENT, width=3, height=18).pack(side="left", padx=(0, 10))
+        self._label(
+            head, "Chào mừng tới Mecanum Control Center", size=14, bold=True
+        ).pack(side="left")
+        self._label(
+            shell,
+            "Ba bước để chạy robot an toàn.",
+            size=9,
+            color=MUTED,
+        ).pack(anchor="w", padx=22, pady=(0, 14))
+
+        steps = (
+            (
+                "Kết nối robot",
+                "Chọn USB-UART, WiFi TCP hoặc chạy mô phỏng ở thẻ KẾT NỐI; "
+                "banner trên cùng báo trạng thái và telemetry cũ.",
+            ),
+            (
+                "Lái bằng bàn phím",
+                "W/S tiến-lùi, A/D đi ngang, Q/E xoay. Thả phím để dừng; "
+                "slider Tịnh tiến/Xoay đổi tốc độ.",
+            ),
+            (
+                "Dừng khẩn cấp",
+                "Nhấn Space hoặc nút E-STOP đỏ bất cứ lúc nào. "
+                "Robot cũng tự dừng khi mất telemetry quá 500 ms.",
+            ),
+        )
+        for number, (title, description) in enumerate(steps, 1):
+            row = tk.Frame(shell, bg=CARD)
+            row.pack(fill="x", padx=22, pady=5)
+            tk.Label(
+                row,
+                text=str(number),
+                bg=CARD_ALT,
+                fg=ACCENT_TEXT,
+                width=2,
+                font=(self.font_family, 10, "bold"),
+            ).pack(side="left", anchor="n", pady=1)
+            text = tk.Frame(row, bg=CARD)
+            text.pack(side="left", padx=(10, 0), fill="x", expand=True)
+            self._label(text, title, size=10, bold=True).pack(anchor="w")
+            self._label(
+                text,
+                description,
+                size=9,
+                color=MUTED,
+                wraplength=380,
+                justify="left",
+            ).pack(anchor="w", pady=(2, 0))
+
+        self._onboarding_hide_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(
+            shell,
+            text="Không hiện lại lần sau",
+            variable=self._onboarding_hide_var,
+            bg=CARD,
+            fg=TEXT,
+            activebackground=CARD,
+            activeforeground=TEXT,
+            selectcolor=INPUT,
+            font=(self.font_family, 9),
+            anchor="w",
+        ).pack(fill="x", padx=18, pady=(14, 0))
+
+        actions = tk.Frame(shell, bg=CARD)
+        actions.pack(fill="x", padx=22, pady=(12, 18))
+        self._button(
+            actions, "Bỏ qua", self._close_onboarding, size=9, padx=14, pady=7
+        ).pack(side="right")
+        self._button(
+            actions,
+            "Bắt đầu",
+            self._close_onboarding,
+            kind="accent",
+            size=10,
+            padx=16,
+            pady=7,
+        ).pack(side="right", padx=(0, 8))
+
+        window.update_idletasks()
+        width = window.winfo_reqwidth()
+        height = window.winfo_reqheight()
+        x = self.root.winfo_rootx() + max((self.root.winfo_width() - width) // 2, 0)
+        y = self.root.winfo_rooty() + max((self.root.winfo_height() - height) // 2, 0)
+        window.geometry("+%d+%d" % (x, y))
+        window.after(50, self._grab_onboarding)
+
+    def _grab_onboarding(self):
+        window = self._onboarding_window
+        if window is None:
+            return
+        try:
+            window.grab_set()
+            window.focus_set()
+        except tk.TclError:
+            pass
+
+    def _close_onboarding(self):
+        if self._onboarding_after is not None:
+            try:
+                self.root.after_cancel(self._onboarding_after)
+            except tk.TclError:
+                pass
+            self._onboarding_after = None
+        hide = False
+        if self._onboarding_hide_var is not None:
+            try:
+                hide = bool(self._onboarding_hide_var.get())
+            except tk.TclError:
+                pass
+        window, self._onboarding_window = self._onboarding_window, None
+        if window is not None:
+            try:
+                window.grab_release()
+            except tk.TclError:
+                pass
+            window.destroy()
+        if hide and not self._prefs.get("onboarding_done"):
+            self._prefs["onboarding_done"] = True
+            if not save_prefs(self._prefs):
+                self._log("Không lưu được tuỳ chọn giao diện", "warn")
+
+    def _open_profiles(self):
+        """Mở cửa sổ quản lý hồ sơ cấu hình."""
+        if self._profiles_window is not None:
+            try:
+                self._profiles_window.lift()
+                return
+            except tk.TclError:
+                self._profiles_window = None
+
+        directory = profiles_dir()
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self._log("Không tạo được thư mục hồ sơ: %s" % exc, "error")
+            self._toast("Không tạo được thư mục hồ sơ", "error")
+            return
+
+        window = tk.Toplevel(self.root)
+        self._profiles_window = window
+        window.title("Hồ sơ cấu hình")
+        window.configure(bg=BG)
+        window.resizable(False, False)
+        window.transient(self.root)
+        window.protocol("WM_DELETE_WINDOW", self._close_profiles)
+        window.bind("<Escape>", lambda event: self._close_profiles())
+
+        shell = tk.Frame(window, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        shell.pack(fill="both", expand=True, padx=1, pady=1)
+        head = tk.Frame(shell, bg=CARD)
+        head.pack(fill="x", padx=22, pady=(18, 4))
+        tk.Frame(head, bg=ACCENT, width=3, height=18).pack(side="left", padx=(0, 10))
+        self._label(head, "Hồ sơ cấu hình", size=14, bold=True).pack(side="left")
+        self._label(
+            shell,
+            "Lưu và khôi phục PID, dead-zone, tốc độ và giao diện.",
+            size=9,
+            color=MUTED,
+        ).pack(anchor="w", padx=22, pady=(0, 12))
+
+        self._label(
+            shell, "Hồ sơ đã lưu", size=9, color=MUTED
+        ).pack(anchor="w", padx=22)
+        list_frame = tk.Frame(shell, bg=CARD)
+        list_frame.pack(fill="x", padx=22, pady=(4, 10))
+        self._profile_list = tk.Listbox(
+            list_frame,
+            height=8,
+            bg=INPUT,
+            fg=TEXT,
+            relief="flat",
+            bd=0,
+            highlightbackground=BORDER,
+            highlightthickness=1,
+            selectbackground=ACCENT,
+            selectforeground=contrast_fg(ACCENT),
+            activestyle="none",
+            exportselection=False,
+            font=(self.font_family, 10),
+        )
+        scroll = ttk.Scrollbar(
+            list_frame, orient="vertical", command=self._profile_list.yview
+        )
+        self._profile_list.configure(yscrollcommand=scroll.set)
+        self._profile_list.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self._profile_list.bind("<<ListboxSelect>>", self._profile_selected)
+        self._profile_list.bind("<Double-Button-1>", lambda event: self._profile_load())
+
+        name_row = tk.Frame(shell, bg=CARD)
+        name_row.pack(fill="x", padx=22, pady=(0, 8))
+        self._label(name_row, "Tên hồ sơ", size=9, color=MUTED).pack(side="left")
+        self._profile_name_var = tk.StringVar(
+            value="Hồ sơ " + time.strftime("%d-%m %H:%M")
+        )
+        ttk.Entry(
+            name_row,
+            textvariable=self._profile_name_var,
+            style="Dark.TEntry",
+        ).pack(side="left", fill="x", expand=True, padx=(10, 0))
+
+        self._profile_status_var = tk.StringVar(value="")
+        self._label(
+            shell,
+            "",
+            size=9,
+            color=MUTED,
+            textvariable=self._profile_status_var,
+            wraplength=430,
+            justify="left",
+        ).pack(anchor="w", padx=22, pady=(2, 0))
+
+        actions = tk.Frame(shell, bg=CARD)
+        actions.pack(fill="x", padx=22, pady=(12, 18))
+        self._button(
+            actions, "Lưu", self._profile_save, kind="accent", size=9, padx=14, pady=6
+        ).pack(side="left")
+        self._button(
+            actions, "Nạp", self._profile_load, size=9, padx=14, pady=6
+        ).pack(side="left", padx=(6, 0))
+        self._button(
+            actions,
+            "Xóa",
+            self._profile_delete,
+            kind="danger",
+            size=9,
+            padx=14,
+            pady=6,
+        ).pack(side="left", padx=(6, 0))
+        self._button(
+            actions, "Đóng", self._close_profiles, size=9, padx=14, pady=6
+        ).pack(side="right")
+
+        self._refresh_profiles()
+        window.update_idletasks()
+        width = window.winfo_reqwidth()
+        height = window.winfo_reqheight()
+        x = self.root.winfo_rootx() + max((self.root.winfo_width() - width) // 2, 0)
+        y = self.root.winfo_rooty() + max((self.root.winfo_height() - height) // 2, 0)
+        window.geometry("+%d+%d" % (x, y))
+        window.after(50, lambda: self._grab_window(window))
+
+    def _grab_window(self, window):
+        try:
+            if window.winfo_exists():
+                window.grab_set()
+                window.focus_set()
+        except tk.TclError:
+            pass
+
+    def _close_profiles(self):
+        window, self._profiles_window = self._profiles_window, None
+        self._profile_list = None
+        self._profile_name_var = None
+        self._profile_status_var = None
+        if window is None:
+            return
+        try:
+            window.grab_release()
+        except tk.TclError:
+            pass
+        window.destroy()
+
+    def _refresh_profiles(self, select_path=None):
+        if self._profile_list is None:
+            return
+        self._profile_list.delete(0, "end")
+        self._profile_items = list_profiles(
+            speed_max=self.config.max_linear_speed,
+            turn_max=self.config.max_angular_speed,
+        )
+        for item in self._profile_items:
+            self._profile_list.insert("end", item["profile"]["name"])
+        if select_path is not None:
+            for index, item in enumerate(self._profile_items):
+                if str(item["path"]) == str(select_path):
+                    self._profile_list.selection_set(index)
+                    self._profile_list.see(index)
+                    self._profile_selected()
+                    break
+        if self._profile_items:
+            self._profile_status_var.set(
+                "%d hồ sơ trong thư mục cấu hình" % len(self._profile_items)
+            )
+        else:
+            self._profile_status_var.set(
+                "Chưa có hồ sơ. Nhập tên rồi bấm Lưu."
+            )
+
+    def _profile_selected(self):
+        selection = self._profile_list.curselection()
+        if not selection or selection[0] >= len(self._profile_items):
+            return
+        profile = self._profile_items[selection[0]]["profile"]
+        self._profile_name_var.set(profile["name"])
+        saved_at = profile.get("saved_at", "").replace("T", " ")
+        self._profile_status_var.set(
+            "Đã chọn '%s'%s" % (profile["name"], (" · " + saved_at) if saved_at else "")
+        )
+
+    def _selected_profile(self):
+        if self._profile_list is None:
+            return None
+        selection = self._profile_list.curselection()
+        if not selection or selection[0] >= len(self._profile_items):
+            return None
+        return self._profile_items[selection[0]]
+
+    def _profile_save(self):
+        if self._profiles_window is None:
+            return
+        name = " ".join(self._profile_name_var.get().split())
+        if not name:
+            self._profile_status_var.set("Tên hồ sơ không được để trống")
+            return
+        try:
+            profile = make_profile(
+                name=name,
+                speed=self.speed_var.get(),
+                turn=self.turn_var.get(),
+                pid_wheel=self.pid_index_var.get(),
+                kp=self.kp_var.get(),
+                ki=self.ki_var.get(),
+                kd=self.kd_var.get(),
+                deadzone_wheel=self.dz_index_var.get(),
+                deadzone=self.dz_value_var.get(),
+                theme=self.theme_name,
+                speed_max=self.config.max_linear_speed,
+                turn_max=self.config.max_angular_speed,
+            )
+        except (tk.TclError, ValueError) as exc:
+            self._profile_status_var.set(str(exc) or "Giá trị hiện tại không hợp lệ")
+            return
+        path = default_path(name)
+        if path.exists() and not messagebox.askyesno(
+            "Ghi đè hồ sơ",
+            "Hồ sơ '%s' đã tồn tại. Ghi đè?" % profile["name"],
+            parent=self._profiles_window,
+        ):
+            return
+        try:
+            save_profile(
+                path,
+                profile,
+                speed_max=self.config.max_linear_speed,
+                turn_max=self.config.max_angular_speed,
+            )
+        except ProfileError as exc:
+            self._profile_status_var.set(str(exc))
+            self._log(str(exc), "error")
+            return
+        self._refresh_profiles(select_path=path)
+        self._profile_status_var.set("Đã lưu '%s'" % profile["name"])
+        self._log("Đã lưu hồ sơ '%s'" % profile["name"])
+
+    def _profile_load(self):
+        if self._profiles_window is None:
+            return
+        item = self._selected_profile()
+        if item is None:
+            self._profile_status_var.set("Chọn một hồ sơ để nạp")
+            return
+        try:
+            profile = load_profile(
+                item["path"],
+                speed_max=self.config.max_linear_speed,
+                turn_max=self.config.max_angular_speed,
+            )
+        except ProfileError as exc:
+            self._profile_status_var.set(str(exc))
+            self._log(str(exc), "error")
+            return
+        self._close_profiles()
+        self._apply_profile(profile)
+
+    def _profile_delete(self):
+        if self._profiles_window is None:
+            return
+        item = self._selected_profile()
+        if item is None:
+            self._profile_status_var.set("Chọn một hồ sơ để xóa")
+            return
+        name = item["profile"]["name"]
+        if not messagebox.askyesno(
+            "Xóa hồ sơ", "Xóa vĩnh viễn hồ sơ '%s'?" % name, parent=self._profiles_window
+        ):
+            return
+        try:
+            item["path"].unlink()
+        except OSError as exc:
+            self._profile_status_var.set("Không xóa được hồ sơ: %s" % exc)
+            self._log("Không xóa được hồ sơ: %s" % exc, "error")
+            return
+        self._refresh_profiles()
+        self._profile_status_var.set("Đã xóa '%s'" % name)
+        self._log("Đã xóa hồ sơ '%s'" % name)
+
+    def _apply_profile(self, profile):
+        motion = profile["motion"]
+        pid = profile["pid"]
+        deadzone = profile["deadzone"]
+        self.speed_var.set(motion["speed"])
+        self.turn_var.set(motion["turn"])
+        self.pid_index_var.set(pid["wheel"])
+        self.kp_var.set(pid["kp"])
+        self.ki_var.set(pid["ki"])
+        self.kd_var.set(pid["kd"])
+        self.dz_index_var.set(deadzone["wheel"])
+        self.dz_value_var.set(deadzone["value"])
+        self._update_motion_labels()
+        if self.directions:
+            self._recompute()
+        self.link.set_pid(pid["wheel"], pid["kp"], pid["ki"], pid["kd"])
+        self.link.set_deadzone(deadzone["wheel"], deadzone["value"])
+        if profile["theme"] != self.theme_name:
+            self._apply_theme(profile["theme"])
+        self._log(
+            "Đã nạp hồ sơ '%s' · PID B%d · dead-zone B%d = %.3f · %.2f m/s · %.2f rad/s"
+            % (
+                profile["name"],
+                pid["wheel"],
+                deadzone["wheel"],
+                deadzone["value"],
+                motion["speed"],
+                motion["turn"],
+            )
+        )
+        self._toast("Đã nạp hồ sơ: %s" % profile["name"], "success")
+
+    def _snapshot_variables(self):
+        state = {}
+        for name, value in list(self.__dict__.items()):
+            if isinstance(value, tk.Variable):
+                try:
+                    state[name] = value.get()
+                except tk.TclError:
+                    pass
+            elif isinstance(value, (list, tuple)) and any(
+                isinstance(item, tk.Variable) for item in value
+            ):
+                try:
+                    state[name] = [
+                        item.get() if isinstance(item, tk.Variable) else None
+                        for item in value
+                    ]
+                except tk.TclError:
+                    pass
+        return state
+
+    def _restore_variables(self, state):
+        for name, value in state.items():
+            current = getattr(self, name, None)
+            if isinstance(current, tk.Variable):
+                try:
+                    current.set(value)
+                except (tk.TclError, ValueError):
+                    pass
+            elif isinstance(current, (list, tuple)) and isinstance(value, list):
+                for variable, saved in zip(current, value):
+                    if isinstance(variable, tk.Variable) and saved is not None:
+                        try:
+                            variable.set(saved)
+                        except (tk.TclError, ValueError):
+                            pass
+
+    def _apply_theme(self, name):
+        """Đổi palette: hủy widget cũ, dựng lại, khôi phục biến/UI state."""
+        if name not in PALETTES or name == self.theme_name:
+            return
+        variables = self._snapshot_variables()
+        try:
+            tab_index = self.notebook.index("current")
+        except (AttributeError, tk.TclError):
+            tab_index = 0
+        if self._toast_after is not None:
+            try:
+                self.root.after_cancel(self._toast_after)
+            except tk.TclError:
+                pass
+            self._toast_after = None
+        if self._onboarding_window is not None:
+            try:
+                self._onboarding_window.destroy()
+            except tk.TclError:
+                pass
+            self._onboarding_window = None
+        if self._profiles_window is not None:
+            try:
+                self._profiles_window.destroy()
+            except tk.TclError:
+                pass
+            self._profiles_window = None
+            self._profile_list = None
+            self._profile_name_var = None
+            self._profile_status_var = None
+
+        for child in self.root.winfo_children():
+            child.destroy()
+
+        set_theme(name)
+        self.theme_name = current_theme()
+        self._banner_visible = False
+        self._chart_cursor_x = None
+        # Các list này chứa widget cũ; build lại sẽ append thêm nếu không xóa.
+        self.rpm_vars = []
+        self.rpm_labels = []
+        self.sp_labels = []
+        self.wheel_bars = []
+        self.root.configure(bg=BG)
+        self._build_style()
+        self._build_header()
+        self._build_banner()
+        self._build_body()
+        self._build_footer()
+        self._build_toast()
+
+        self._restore_variables(variables)
+        try:
+            self.notebook.select(tab_index)
+        except tk.TclError:
+            pass
+        self._render_log()
+        self._draw_chart()
+        if self._pulse_plan:
+            self._draw_pulse_chart()
+        self._update_motion_labels()
 
     def _build_body(self):
         """Xây dựng body: left (connection, motion, odometry), center (drive, telemetry), right (tabs)"""
         body = tk.Frame(self.root, bg=BG)
-        body.grid(row=1, column=0, sticky="nsew", padx=16, pady=14)
+        body.grid(row=2, column=0, sticky="nsew", padx=16, pady=14)
         body.grid_rowconfigure(0, weight=1)
         body.grid_columnconfigure(0, minsize=280)
         body.grid_columnconfigure(1, weight=1)
@@ -505,7 +1217,7 @@ class RobotGUI(object):
         head = tk.Frame(body, bg=CARD)
         head.pack(fill="x")
         self._label(head, "Tịnh tiến", size=9, color=MUTED).pack(side="left")
-        self.speed_value_label = self._label(head, "0.40", size=9, mono=True, color=ACCENT)
+        self.speed_value_label = self._label(head, "0.40", size=9, mono=True, color=ACCENT_TEXT)
         self.speed_value_label.pack(side="right")
         self.speed_var = tk.DoubleVar(value=0.4)
         speed_scale = tk.Scale(
@@ -718,6 +1430,75 @@ class RobotGUI(object):
             item.pack(side="left", padx=(8, 0))
             tk.Frame(item, bg=WHEEL_COLORS[index], width=7, height=7).pack(side="left", padx=(0, 4))
             self._label(item, name, size=7, color=MUTED).pack(side="left")
+        self._label(legend, "nét đứt = đặt", size=7, color=DIM).pack(
+            side="left", padx=(10, 0)
+        )
+
+        tools = tk.Frame(body, bg=CARD)
+        tools.pack(fill="x", pady=(0, 4))
+        self.chart_pause_button = self._button(
+            tools,
+            "Tiếp tục" if self._chart_paused else "Tạm dừng",
+            self._toggle_chart_pause,
+            size=9,
+            padx=8,
+            pady=3,
+        )
+        self.chart_pause_button.pack(side="left")
+        self._button(
+            tools,
+            "−",
+            lambda: self._chart_zoom(-1),
+            size=9,
+            width=2,
+            padx=2,
+            pady=3,
+        ).pack(side="left", padx=(6, 0))
+        self.chart_window_var = tk.StringVar(value="%gs" % self._chart_window_s)
+        self._label(
+            tools,
+            "",
+            size=8,
+            color=MUTED,
+            textvariable=self.chart_window_var,
+            width=4,
+        ).pack(side="left")
+        self._button(
+            tools,
+            "+",
+            lambda: self._chart_zoom(1),
+            size=9,
+            width=2,
+            padx=2,
+            pady=3,
+        ).pack(side="left")
+        self._button(
+            tools,
+            "◀",
+            lambda: self._chart_pan(False),
+            size=9,
+            width=2,
+            padx=2,
+            pady=3,
+        ).pack(side="left", padx=(6, 0))
+        self._button(
+            tools,
+            "▶",
+            lambda: self._chart_pan(True),
+            size=9,
+            width=2,
+            padx=2,
+            pady=3,
+        ).pack(side="left", padx=(4, 0))
+        self._button(
+            tools, "Mới nhất", self._chart_latest, size=9, padx=8, pady=3
+        ).pack(side="left", padx=(6, 0))
+        self._button(tools, "PNG", self._export_chart_png, size=9, padx=8, pady=3).pack(
+            side="right"
+        )
+        self._button(tools, "CSV", self._export_chart_csv, size=9, padx=8, pady=3).pack(
+            side="right", padx=(0, 6)
+        )
 
         self.chart = tk.Canvas(
             body,
@@ -727,6 +1508,18 @@ class RobotGUI(object):
             highlightthickness=1,
         )
         self.chart.pack(fill="both", expand=True)
+        self.chart.bind("<Motion>", self._on_chart_motion)
+        self.chart.bind("<Leave>", self._on_chart_leave)
+        self.chart_cursor_var = tk.StringVar(
+            value="Rê chuột lên đồ thị để đọc RPM"
+        )
+        self._label(
+            body,
+            "",
+            size=8,
+            color=MUTED,
+            textvariable=self.chart_cursor_var,
+        ).pack(anchor="w", pady=(4, 0))
 
     def _build_calibration_tab(self, parent):
         """Xây dựng tab hiệu chuẩn (PID, dead-zone, PWM thủ công)"""
@@ -1012,7 +1805,6 @@ class RobotGUI(object):
             width=9,
             style="Dark.TCombobox",
         ).pack(side="left", padx=(6, 10))
-        self._log_filter_var.trace_add("write", lambda *_: self._render_log())
         tk.Checkbutton(
             toolbar2,
             text="Tự cuộn",
@@ -1021,7 +1813,7 @@ class RobotGUI(object):
             fg=TEXT,
             activebackground=BG,
             selectcolor=INPUT,
-            font=(self.font_family, 8),
+            font=(self.font_family, 9),
         ).pack(side="left")
         self._button(
             toolbar2, "CSV telemetry", self._export_telemetry_csv, size=8, padx=10, pady=3
@@ -1053,14 +1845,13 @@ class RobotGUI(object):
         scroll.pack(side="right", fill="y")
         self.log_text.tag_configure("time", foreground=DIM)
         self.log_text.tag_configure("info", foreground=TEXT)
-        self.log_text.tag_configure("warn", foreground=YELLOW)
+        self.log_text.tag_configure("warn", foreground=WARN)
         self.log_text.tag_configure("error", foreground=RED)
-        self._log("Giao diện sẵn sàng")
 
     def _build_footer(self):
         """Xây dựng footer (tần số lệnh, kết nối)"""
         footer = tk.Frame(self.root, bg=BG)
-        footer.grid(row=2, column=0, sticky="ew", padx=18, pady=(0, 10))
+        footer.grid(row=3, column=0, sticky="ew", padx=18, pady=(0, 10))
         self._label(
             footer,
             "Lệnh 50 Hz  ·  Telemetry 50 Hz  ·  Timeout 500 ms",
@@ -1534,7 +2325,7 @@ class RobotGUI(object):
                 text="%.2fs" % (total * index / 4.0),
                 anchor="n",
                 fill=DIM,
-                font=(self.mono_family, 8),
+                font=(self.mono_family, 9),
             )
         for fraction in (0.0, 0.5, 1.0):
             y = top + fraction * plot_h
@@ -1545,7 +2336,7 @@ class RobotGUI(object):
                 text="%+.0f" % (limit * (1.0 - 2.0 * fraction)),
                 anchor="e",
                 fill=DIM,
-                font=(self.mono_family, 8),
+                font=(self.mono_family, 9),
             )
 
         target_points = []
@@ -1555,7 +2346,7 @@ class RobotGUI(object):
             cursor += duration
             target_points.extend((x_of(cursor), y_of(amplitude)))
         if len(target_points) >= 4:
-            canvas.create_line(*target_points, fill=YELLOW, width=2)
+            canvas.create_line(*target_points, fill=WARN, width=2)
 
         if len(self._pulse_plot) >= 2:
             actual_points = []
@@ -1564,13 +2355,13 @@ class RobotGUI(object):
             canvas.create_line(*actual_points, fill=ACCENT, width=2)
 
         canvas.create_rectangle(width - 100, 6, width - 8, 24, fill=CHART_BG, outline=BORDER)
-        canvas.create_line(width - 96, 15, width - 80, 15, fill=YELLOW, width=2)
+        canvas.create_line(width - 96, 15, width - 80, 15, fill=WARN, width=2)
         canvas.create_text(
-            width - 76, 15, text="Đích", anchor="w", fill=MUTED, font=(self.font_family, 8)
+            width - 76, 15, text="Đích", anchor="w", fill=MUTED, font=(self.font_family, 9)
         )
         canvas.create_line(width - 50, 15, width - 34, 15, fill=ACCENT, width=2)
         canvas.create_text(
-            width - 30, 15, text="Thực", anchor="w", fill=MUTED, font=(self.font_family, 8)
+            width - 30, 15, text="Thực", anchor="w", fill=MUTED, font=(self.font_family, 9)
         )
 
     def _draw_wheel_bar(self, index, actual, setpoint):
@@ -1597,10 +2388,31 @@ class RobotGUI(object):
             width=6,
             capstyle="round",
         )
-        canvas.create_line(x_setpoint, 0, x_setpoint, height, fill=YELLOW, width=2)
+        canvas.create_line(x_setpoint, 0, x_setpoint, height, fill=WARN, width=2)
+
+    def _chart_bounds(self):
+        if not self.history_times:
+            return None
+        latest = self.history_times[-1]
+        span = max(latest - self.history_times[0], 0.0)
+        window = self._chart_window_s
+        if span > 0.0:
+            window = min(window, span)
+        window = max(window, 0.5)
+        max_offset = max(span - window, 0.0)
+        self._chart_offset_s = min(max(self._chart_offset_s, 0.0), max_offset)
+        end = latest - self._chart_offset_s
+        return end - window, end, window, max_offset
+
+    def _chart_indices(self, start, end):
+        return [
+            index
+            for index, sample_t in enumerate(self.history_times)
+            if start - 1e-9 <= sample_t <= end + 1e-9
+        ]
 
     def _draw_chart(self):
-        """Vẽ biểu đồ RPM theo thời gian"""
+        """Vẽ biểu đồ RPM: zoom/pan theo thời gian, setpoint nét đứt, cursor."""
         canvas = self.chart
         canvas.delete("all")
         width = max(canvas.winfo_width(), 220)
@@ -1608,18 +2420,73 @@ class RobotGUI(object):
         left = 38
         right = 10
         top = 12
-        bottom = 14
+        bottom = 22
         plot_width = max(width - left - right, 10)
         plot_height = max(height - top - bottom, 10)
 
+        if not self.history_times:
+            canvas.create_text(
+                width / 2.0,
+                top + plot_height / 2.0 - 8,
+                text="Chưa có telemetry",
+                fill=MUTED,
+                font=(self.font_family, 11, "bold"),
+            )
+            canvas.create_text(
+                width / 2.0,
+                top + plot_height / 2.0 + 14,
+                text="Kết nối robot hoặc chạy mô phỏng (--sim) để xem RPM",
+                fill=DIM,
+                font=(self.font_family, 9),
+            )
+            return
+
+        bounds = self._chart_bounds()
+        start, end, window, _max_offset = bounds
+        indices = self._chart_indices(start, end)
+        if not indices:
+            canvas.create_text(
+                width / 2.0,
+                top + plot_height / 2.0 - 6,
+                text="Không có mẫu trong cửa sổ này",
+                fill=MUTED,
+                font=(self.font_family, 10, "bold"),
+            )
+            canvas.create_text(
+                width / 2.0,
+                top + plot_height / 2.0 + 14,
+                text="Bấm Mới nhất để quay về dữ liệu hiện tại",
+                fill=DIM,
+                font=(self.font_family, 9),
+            )
+            self.chart_cursor_var.set("Không có mẫu trong cửa sổ này")
+            return
+
         peak = 0.0
-        for sample in self.history:
-            for value in sample:
+        for index in indices:
+            for value in self.history[index]:
                 peak = max(peak, abs(value))
-        target = max(60.0, min(self.config.max_wheel_rpm, peak * 1.25 if peak > 0.0 else 100.0))
+            if index < len(self.history_setpoints):
+                for value in self.history_setpoints[index]:
+                    peak = max(peak, abs(value))
+        target = max(
+            60.0,
+            min(self.config.max_wheel_rpm, peak * 1.25 if peak > 0.0 else 100.0),
+        )
         self._chart_limit += (target - self._chart_limit) * 0.15
         limit = max(self._chart_limit, 60.0)
 
+        for step in range(5):
+            x = left + plot_width * step / 4.0
+            canvas.create_line(x, top, x, top + plot_height, fill=TROUGH)
+            canvas.create_text(
+                x,
+                top + plot_height + 4,
+                text="%.1fs" % (window * step / 4.0),
+                anchor="n",
+                fill=DIM,
+                font=(self.mono_family, 8),
+            )
         for step in range(5):
             y = top + plot_height * step / 4.0
             value = limit * (1.0 - step / 2.0)
@@ -1630,36 +2497,372 @@ class RobotGUI(object):
                 text="%+.0f" % value,
                 anchor="e",
                 fill=DIM,
-                font=(self.mono_family, 7),
+                font=(self.mono_family, 8),
             )
 
-        count = len(self.history)
-        if count >= 2:
+        def x_of(index):
+            ratio = (self.history_times[index] - start) / max(end - start, 1e-9)
+            return left + plot_width * ratio
+
+        def y_of(rpm):
+            value = max(-limit, min(limit, rpm))
+            return top + plot_height * (1.0 - (value + limit) / (2.0 * limit))
+
+        if len(self.history_setpoints) == len(self.history_times):
             for wheel in range(4):
                 points = []
-                for index, sample in enumerate(self.history):
-                    value = max(-limit, min(limit, sample[wheel]))
-                    x = left + plot_width * index / float(count - 1)
-                    y = top + plot_height * (1.0 - (value + limit) / (2.0 * limit))
-                    points.extend((x, y))
+                for index in indices:
+                    points.extend(
+                        (x_of(index), y_of(self.history_setpoints[index][wheel]))
+                    )
+                if len(points) >= 4:
+                    canvas.create_line(
+                        *points,
+                        fill=WHEEL_COLORS[wheel],
+                        width=1,
+                        dash=(3, 3),
+                    )
+
+        if len(indices) >= 2:
+            for wheel in range(4):
+                points = []
+                for index in indices:
+                    points.extend((x_of(index), y_of(self.history[index][wheel])))
                 canvas.create_line(
                     *points,
                     fill=WHEEL_COLORS[wheel],
                     width=2,
                     smooth=True,
                 )
-        elif count == 1:
+        else:
+            index = indices[0]
             for wheel in range(4):
-                value = max(-limit, min(limit, self.history[0][wheel]))
-                y = top + plot_height * (1.0 - (value + limit) / (2.0 * limit))
                 canvas.create_oval(
-                    left - 2,
-                    y - 2,
-                    left + 2,
-                    y + 2,
+                    x_of(index) - 2,
+                    y_of(self.history[index][wheel]) - 2,
+                    x_of(index) + 2,
+                    y_of(self.history[index][wheel]) + 2,
                     fill=WHEEL_COLORS[wheel],
                     outline="",
                 )
+
+        readout = "Rê chuột lên đồ thị để đọc RPM"
+        if self._chart_cursor_x is not None and left <= self._chart_cursor_x <= left + plot_width:
+            ratio = (self._chart_cursor_x - left) / float(plot_width)
+            cursor_time = start + ratio * (end - start)
+            nearest = min(
+                indices, key=lambda index: abs(self.history_times[index] - cursor_time)
+            )
+            nearest_t = self.history_times[nearest]
+            cursor_x = x_of(nearest)
+            canvas.create_line(
+                cursor_x,
+                top,
+                cursor_x,
+                top + plot_height,
+                fill=MUTED,
+                dash=(2, 4),
+            )
+            sample = self.history[nearest]
+            for wheel in range(4):
+                y = y_of(sample[wheel])
+                canvas.create_oval(
+                    cursor_x - 2,
+                    y - 2,
+                    cursor_x + 2,
+                    y + 2,
+                    fill=WHEEL_COLORS[wheel],
+                    outline=CHART_BG,
+                )
+            prefix = "DỪNG · " if self._chart_paused else ""
+            readout = (
+                "%st=%.2fs  FL %+.1f  FR %+.1f  RL %+.1f  RR %+.1f"
+                % (
+                    prefix,
+                    nearest_t - start,
+                    sample[0],
+                    sample[1],
+                    sample[2],
+                    sample[3],
+                )
+            )
+        self.chart_cursor_var.set(readout)
+
+    def _on_chart_motion(self, event):
+        self._chart_cursor_x = event.x
+        self._draw_chart()
+
+    def _on_chart_leave(self, _event):
+        self._chart_cursor_x = None
+        self._draw_chart()
+
+    def _toggle_chart_pause(self):
+        self._chart_paused = not self._chart_paused
+        self.chart_pause_button.configure(
+            text="Tiếp tục" if self._chart_paused else "Tạm dừng"
+        )
+        self._log(
+            "Đã tạm dừng biểu đồ RPM"
+            if self._chart_paused
+            else "Tiếp tục cập nhật biểu đồ RPM"
+        )
+        self._draw_chart()
+
+    def _chart_zoom(self, direction):
+        try:
+            index = self._chart_windows.index(self._chart_window_s)
+        except ValueError:
+            index = 2
+        index = min(max(index - (1 if direction > 0 else -1), 0), len(self._chart_windows) - 1)
+        self._chart_window_s = self._chart_windows[index]
+        self.chart_window_var.set("%gs" % self._chart_window_s)
+        self._draw_chart()
+
+    def _chart_pan(self, newer):
+        bounds = self._chart_bounds()
+        if bounds is None:
+            return
+        _start, _end, window, max_offset = bounds
+        step = window * 0.5
+        if newer:
+            self._chart_offset_s = max(0.0, self._chart_offset_s - step)
+        else:
+            self._chart_offset_s = min(max_offset, self._chart_offset_s + step)
+        self._draw_chart()
+
+    def _chart_latest(self):
+        self._chart_offset_s = 0.0
+        self._draw_chart()
+
+    def _export_chart_csv(self):
+        if not self.history_times:
+            self._log("Chưa có dữ liệu biểu đồ để xuất", "warn")
+            self._toast("Chưa có dữ liệu biểu đồ", "warn")
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Xuất dữ liệu biểu đồ",
+            defaultextension=".csv",
+            filetypes=(("CSV", "*.csv"), ("Tất cả", "*.*")),
+            initialfile="rpm-history.csv",
+        )
+        if not path:
+            return
+        bounds = self._chart_bounds()
+        start, end, _window, _max_offset = bounds
+        indices = self._chart_indices(start, end)
+        base = self.history_times[0]
+        try:
+            with open(path, "w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(
+                    ["time_s"]
+                    + ["rpm%d_actual" % (index + 1) for index in range(4)]
+                    + ["rpm%d_setpoint" % (index + 1) for index in range(4)]
+                )
+                for index in indices:
+                    actual = self.history[index]
+                    setpoint = (
+                        self.history_setpoints[index]
+                        if index < len(self.history_setpoints)
+                        else (0.0, 0.0, 0.0, 0.0)
+                    )
+                    writer.writerow(
+                        ["%.3f" % (self.history_times[index] - base)]
+                        + ["%.3f" % value for value in actual]
+                        + ["%.3f" % value for value in setpoint]
+                    )
+        except OSError as exc:
+            self._log("Không ghi được CSV biểu đồ: %s" % exc, "error")
+            self._toast("Không ghi được CSV biểu đồ", "error")
+            return
+        self._log("Đã xuất biểu đồ %s (%d mẫu)" % (path, len(indices)))
+
+    def _pil_font(self, size, bold=False):
+        from PIL import ImageFont
+
+        names = (
+            "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf",
+            "arialbd.ttf" if bold else "arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+            if bold
+            else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/mnt/c/Windows/Fonts/arialbd.ttf"
+            if bold
+            else "/mnt/c/Windows/Fonts/arial.ttf",
+        )
+        for name in names:
+            try:
+                return ImageFont.truetype(name, size)
+            except OSError:
+                continue
+        return ImageFont.load_default()
+
+    def _render_chart_image(self, width=1000, height=400):
+        """Vẽ lại biểu đồ hiện tại sang ảnh Pillow (không phụ thuộc màn hình)."""
+        from PIL import Image, ImageDraw
+
+        image = Image.new("RGB", (width, height), CHART_BG)
+        draw = ImageDraw.Draw(image)
+        font = self._pil_font(12)
+        small = self._pil_font(11)
+        title_font = self._pil_font(13, bold=True)
+        left, right, top, bottom = 48, 14, 30, 30
+        plot_w = max(width - left - right, 10)
+        plot_h = max(height - top - bottom, 10)
+        draw.rectangle(
+            (0, 0, width - 1, height - 1), outline=BORDER
+        )
+        draw.text((12, 5), "LỊCH SỬ RPM", fill=MUTED, font=title_font)
+
+        names = ("FL", "FR", "RL", "RR")
+        lx = width - 180
+        for index, name in enumerate(names):
+            draw.line((lx, 11, lx + 14, 11), fill=WHEEL_COLORS[index], width=3)
+            draw.text((lx + 18, 4), name, fill=MUTED, font=small)
+            lx += 36
+        draw.text((width - 12, 4), "SP = nét đứt", fill=DIM, font=small, anchor="ra")
+
+        if not self.history_times:
+            draw.text(
+                (width / 2.0, height / 2.0 - 8),
+                "Chưa có telemetry",
+                fill=MUTED,
+                font=self._pil_font(16, bold=True),
+                anchor="mm",
+            )
+            draw.text(
+                (width / 2.0, height / 2.0 + 16),
+                "Kết nối robot hoặc chạy mô phỏng để xem RPM",
+                fill=DIM,
+                font=font,
+                anchor="mm",
+            )
+            return image
+
+        bounds = self._chart_bounds()
+        start, end, window, _max_offset = bounds
+        indices = self._chart_indices(start, end)
+        if not indices:
+            draw.text(
+                (width / 2.0, height / 2.0),
+                "Không có mẫu trong cửa sổ này",
+                fill=MUTED,
+                font=font,
+                anchor="mm",
+            )
+            return image
+
+        peak = 0.0
+        for index in indices:
+            for value in self.history[index]:
+                peak = max(peak, abs(value))
+            if index < len(self.history_setpoints):
+                for value in self.history_setpoints[index]:
+                    peak = max(peak, abs(value))
+        limit = max(self._chart_limit, 60.0, min(peak * 1.15, self.config.max_wheel_rpm))
+
+        for step in range(5):
+            x = left + plot_w * step / 4.0
+            draw.line((x, top, x, top + plot_h), fill=TROUGH)
+            draw.text(
+                (x, top + plot_h + 4),
+                "%.1fs" % (window * step / 4.0),
+                fill=DIM,
+                font=small,
+                anchor="ma",
+            )
+        for step in range(5):
+            y = top + plot_h * step / 4.0
+            draw.line((left, y, left + plot_w, y), fill=BORDER)
+            draw.text(
+                (left - 6, y),
+                "%+.0f" % (limit * (1.0 - step / 2.0)),
+                fill=DIM,
+                font=small,
+                anchor="rm",
+            )
+
+        def x_of(index):
+            ratio = (self.history_times[index] - start) / max(end - start, 1e-9)
+            return left + plot_w * ratio
+
+        def y_of(rpm):
+            value = max(-limit, min(limit, rpm))
+            return top + plot_h * (1.0 - (value + limit) / (2.0 * limit))
+
+        def dashed(points, color, dash=5.0, gap=3.0):
+            for (x1, y1), (x2, y2) in zip(points, points[1:]):
+                length = math.hypot(x2 - x1, y2 - y1)
+                if length <= 0.0:
+                    continue
+                position = 0.0
+                while position < length:
+                    finish = min(position + dash, length)
+                    ratio1 = position / length
+                    ratio2 = finish / length
+                    draw.line(
+                        (
+                            (x1 + (x2 - x1) * ratio1, y1 + (y2 - y1) * ratio1),
+                            (x1 + (x2 - x1) * ratio2, y1 + (y2 - y1) * ratio2),
+                        ),
+                        fill=color,
+                        width=1,
+                    )
+                    position += dash + gap
+
+        if len(self.history_setpoints) == len(self.history_times):
+            for wheel in range(4):
+                points = [
+                    (x_of(index), y_of(self.history_setpoints[index][wheel]))
+                    for index in indices
+                ]
+                if len(points) >= 2:
+                    dashed(points, WHEEL_COLORS[wheel])
+        for wheel in range(4):
+            points = [
+                (x_of(index), y_of(self.history[index][wheel]))
+                for index in indices
+            ]
+            if len(points) >= 2:
+                draw.line(points, fill=WHEEL_COLORS[wheel], width=2, joint="curve")
+            elif points:
+                x, y = points[0]
+                draw.ellipse((x - 2, y - 2, x + 2, y + 2), fill=WHEEL_COLORS[wheel])
+
+        draw.text(
+            (width - 12, height - 14),
+            "thời gian (s)",
+            fill=DIM,
+            font=small,
+            anchor="ra",
+        )
+        return image
+
+    def _export_chart_png(self):
+        try:
+            from PIL import Image  # noqa: F401
+        except ImportError:
+            self._log("Cần Pillow để xuất PNG: pip install Pillow", "warn")
+            self._toast("Cần cài Pillow để xuất PNG", "warn")
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Xuất ảnh biểu đồ",
+            defaultextension=".png",
+            filetypes=(("PNG", "*.png"), ("Tất cả", "*.*")),
+            initialfile="rpm-chart.png",
+        )
+        if not path:
+            return
+        try:
+            image = self._render_chart_image()
+            image.save(path, "PNG")
+        except Exception as exc:
+            self._log("Không xuất được PNG: %s" % exc, "error")
+            self._toast("Không xuất được PNG", "error")
+            return
+        self._log("Đã xuất ảnh biểu đồ %s" % path)
 
     def _tick(self):
         """Cập nhật GUI mỗi 50 ms: status, telemetry, odometry, chart"""
@@ -1691,13 +2894,42 @@ class RobotGUI(object):
                 self._estop_button_color = BG
                 self._estop_blink = not self._estop_blink
         self.status_var.set(status)
-        self.status_label.configure(fg=color)
+        # Chữ cảnh báo dùng cam đậm để đủ tương phản trên nền trắng.
+        self.status_label.configure(fg=WARN if color == YELLOW else color)
         self.status_dot.itemconfig(self._status_dot_id, fill=color)
 
+        connected = bool(snapshot["connected"])
+        if not connected:
+            detail = " — %s" % snapshot["error"][:70] if snapshot["error"] else ""
+            self._set_banner(
+                "MẤT KẾT NỐI — đang tự động kết nối lại%s" % detail
+            )
+        elif not fresh:
+            self._set_banner(
+                "CHỜ TELEMETRY — kiểm tra nguồn STM32/ESP hoặc cáp UART"
+            )
+        else:
+            self._set_banner(None)
+
+        if self._last_connected is not None:
+            if connected and not self._last_connected:
+                self._toast("Đã kết nối lại", "success")
+            elif not connected and self._last_connected:
+                self._toast("Mất kết nối — đang thử lại", "error")
+        if connected and self._last_fresh and not fresh:
+            self._toast("Telemetry bị gián đoạn", "warn")
+        self._last_connected = connected
+        self._last_fresh = fresh
+
         if snapshot["age_s"] is not None:
-            self.age_var.set("telemetry %.0f ms" % (snapshot["age_s"] * 1000.0))
+            age_ms = snapshot["age_s"] * 1000.0
+            self.age_var.set("telemetry %.0f ms" % age_ms)
+            self.age_label.configure(
+                fg=GREEN if age_ms < 120.0 else (TEXT if age_ms < 500.0 else RED)
+            )
         else:
             self.age_var.set("telemetry --")
+            self.age_label.configure(fg=DIM)
 
         self.conn_state_var.set(status)
         if snapshot["age_s"] is not None:
@@ -1712,10 +2944,14 @@ class RobotGUI(object):
         self._last_error = error
 
         mode = snapshot["mode"]
-        labels = {"velocity": ("VẬN TỐC", ACCENT), "rpm": ("RPM", YELLOW), "manual": ("PWM", PURPLE)}
+        labels = {
+            "velocity": ("VẬN TỐC", ACCENT),
+            "rpm": ("RPM", YELLOW),
+            "manual": ("PWM", PURPLE),
+        }
         mode_text, mode_color = labels.get(mode, (mode.upper(), ACCENT))
         self.mode_var.set(mode_text)
-        self.mode_badge.configure(bg=mode_color, fg="#ffffff")
+        self.mode_badge.configure(bg=mode_color, fg=contrast_fg(mode_color))
 
         if mode == "rpm":
             target = "B1 %.1f · B2 %.1f\nB3 %.1f · B4 %.1f" % tuple(snapshot["target_rpm"])
@@ -1733,7 +2969,10 @@ class RobotGUI(object):
                 self.sp_labels[index].configure(text="SP %+.1f" % setpoint[index])
                 self._draw_wheel_bar(index, actual[index], setpoint[index])
             if telemetry.t_ms != self._last_telemetry_t:
-                self.history.append(tuple(actual))
+                if not self._chart_paused:
+                    self.history.append(tuple(actual))
+                    self.history_times.append(time.monotonic())
+                    self.history_setpoints.append(tuple(setpoint))
                 self._telemetry_log.append(
                     (telemetry.t_ms, tuple(actual), tuple(setpoint))
                 )

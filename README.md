@@ -28,7 +28,7 @@ Robot di động 4 bánh Mecanum điều khiển phân tầng:
 │   └── platformio.ini
 ├── host/                     # Python 3 cho Laptop/PC
 │   ├── main.py               # GUI Tkinter hoặc chế độ monitor
-│   ├── web_control.py        # điều khiển qua trình duyệt (HTTP)
+│   ├── web_control.py        # điều khiển qua trình duyệt (HTTP, token, POST)
 │   ├── robot_host/
 │   │   ├── config.py
 │   │   ├── kinematics.py
@@ -73,6 +73,16 @@ Tab **XUNG** phát xung bậc thang/xung vuông (biên độ, độ rộng, chu 
 cho một bánh hoặc cả 4 để đo đáp ứng PID realtime; tự dừng khi WASD/E-STOP/ẩn cửa sổ.
 Sau mỗi lần chạy, tab XUNG hiện **rise time / overshoot / settling / sai số xác lập**
 của pha ON đầu tiên và **biểu đồ đích vs RPM thực** (bậc thang/vuông) ngay trên tab.
+Giao diện có hai bộ màu sáng/tối: mở bằng `python3 main.py --sim --theme dark`
+hoặc bấm nút **NỀN TỐI / NỀN SÁNG** ở góc phải header (đổi ngay, giữ nguyên giá trị đang nhập).
+Lần chạy đầu hiện hướng dẫn 3 bước (kết nối, phím lái, E-STOP); bỏ chọn
+“Không hiện lại lần sau” để xem lại, hoặc dùng `--no-onboarding`. Tuỳ chọn lưu tại
+`~/.config/robot-pid/ui.json` (theo `$XDG_CONFIG_HOME`).
+Nút **HỒ SƠ** trên header lưu/nạp/xóa cấu hình PID, dead-zone, tốc độ và giao diện;
+file JSON nằm trong `~/.config/robot-pid/profiles` (đổi bằng `$ROBOT_PID_PROFILE_DIR`).
+Nạp hồ sơ sẽ gửi luôn PID/dead-zone xuống robot và đổi theme nếu khác.
+Biểu đồ RPM có **tạm dừng**, zoom 2–30 s, pan theo thời gian, cursor đọc RPM,
+overlay setpoint nét đứt và xuất **PNG/CSV** đúng vùng đang xem (PNG dùng Pillow).
 Card **KẾT NỐI** có ô IP/port, nút **Dò ESP** (UDP broadcast) và **Kết nối lại** ngay
 trong app. Tab **NHẬT KÝ** lọc theo mức (Info/Cảnh báo/Lỗi), tự cuộn, copy và xuất
 toàn bộ telemetry ra CSV.
@@ -145,6 +155,27 @@ NodeMCU V3 (ESP8266) chạy như cầu nối trong suốt: nhận byte TCP từ 
 - Nếu dùng USB-UART có dây, giữ `--port /dev/ttyUSB0`.
 - Nạp: `pio run -d esp8266 -t upload`.
 - Hướng dẫn nạp và cấu hình ESP: [docs/esp8266.md](docs/esp8266.md).
+
+### 6. Điều khiển bằng trình duyệt (tuỳ chọn)
+
+`host/web_control.py` chạy HTTP server trên laptop rồi chuyển lệnh từ trình duyệt tới ESP8266.
+
+```bash
+cd host
+ROBOT_WEB_TOKEN='chuoi-bi-mat' python3 web_control.py --host 172.20.10.10
+# mở http://127.0.0.1:8000/?token=chuoi-bi-mat
+```
+
+- Mặc định chỉ nghe `127.0.0.1`. Dùng điện thoại trong LAN: thêm `--bind 0.0.0.0`
+  (bắt buộc đặt `ROBOT_WEB_TOKEN`; nếu không script sẽ từ chối chạy).
+- Token được đổi thành cookie `HttpOnly`/`SameSite=Strict` và tự xóa khỏi URL sau lần mở đầu.
+- `/cmd` chỉ nhận `POST`, kiểm tra `Origin`, giới hạn tần suất và validate định dạng lệnh;
+  `GET /cmd` bị từ chối (tránh prefetch/CSRF).
+- Giao diện có slider tốc độ, nút giữ để chạy, STOP cố định đáy màn hình và Wake Lock giữ sáng màn hình.
+- Telemetry realtime qua SSE tại `/events` (cookie/token như trang chính): hiển thị RPM 4 bánh,
+  độ trễ telemetry, trạng thái link và mini chart RPM thực/setpoint. Tối đa 8 client SSE.
+- Không có HTTPS tích hợp: chỉ dùng trong LAN tin cậy; nếu cần ra Internet, đặt sau reverse proxy TLS.
+- Chạy nhanh qua Makefile: `make web TOKEN='chuoi-bi-mat'` (thêm `BIND=0.0.0.0` cho điện thoại).
 
 ## Giao thức UART tóm tắt
 

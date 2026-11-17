@@ -1,7 +1,9 @@
 PORT ?= /dev/ttyUSB0
 ESP ?= 172.20.10.10:8080
+TOKEN ?=
+BIND ?= 127.0.0.1
 
-.PHONY: test sim monitor monitor-wifi wifi firmware upload esp8266 esp8266-upload clean
+.PHONY: test sim monitor monitor-wifi wifi web firmware upload esp8266 esp8266-upload clean
 
 test:
 	cd host && python3 -m pytest -q
@@ -17,6 +19,9 @@ monitor-wifi:
 
 wifi:
 	cd host && python3 main.py --tcp $(ESP)
+
+web:
+	cd host && ROBOT_WEB_TOKEN=$(TOKEN) python3 web_control.py --bind $(BIND)
 
 firmware:
 	pio run -d firmware

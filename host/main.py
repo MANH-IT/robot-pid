@@ -31,6 +31,17 @@ def parse_args():
         help="dò ESP8266 qua UDP broadcast thay vì dùng IP cố định",
     )
     parser.add_argument("--sim", action="store_true", help="chạy mô phỏng, không cần phần cứng")
+    parser.add_argument(
+        "--theme",
+        choices=("light", "dark"),
+        default="light",
+        help="giao diện sáng/tối (mặc định light; có thể đổi trong app)",
+    )
+    parser.add_argument(
+        "--no-onboarding",
+        action="store_true",
+        help="không hiện hướng dẫn lần chạy đầu",
+    )
     parser.add_argument("--monitor", action="store_true", help="chỉ in telemetry, không mở GUI")
     parser.add_argument("--wheel-radius", type=float, default=0.04, help="bán kính bánh hiệu dụng (m)")
     parser.add_argument("--wheelbase", type=float, default=0.25, help="khoảng cách trục trước-sau (m)")
@@ -126,7 +137,13 @@ def main():
         if args.monitor:
             run_monitor(link)
         else:
-            RobotGUI(link, config, simulated=args.sim).run()
+            RobotGUI(
+                link,
+                config,
+                simulated=args.sim,
+                theme=args.theme,
+                onboarding=not args.no_onboarding,
+            ).run()
     finally:
         link.stop()
         link.close()
