@@ -225,6 +225,42 @@ def test_fault_recovery_requires_explicit_reset():
     assert "fault_code = FAULT_NONE" in clear
 
 
+def test_fault_reset_requires_fresh_encoder_health_and_post_reset_arming():
+    safety = _body(CONTROL, "uint8_t control_fault_reset_is_safe(void)")
+    assert "manual_active" in safety
+    assert "target_rpm[index] != 0.0f" in safety
+    assert "encoder_health_ready(HAL_GetTick())" in safety
+    assert "post_reset_encoder_ready(HAL_GetTick())" in safety
+
+    health = _body(CONTROL, "static uint8_t encoder_health_ready(uint32_t now)")
+    assert "encoder_get_signal_fault" in health
+    assert "encoder_activity_ready" in health
+    assert "encoder_get_rpm" not in health
+
+    assert "#define ENCODER_RECOVERY_SAMPLES 10u" in CONTROL
+
+    update = _body(CONTROL, "static void update_encoder_health(uint32_t now)")
+    assert "encoder_get_delta" in update
+    assert "encoder_get_signal_fault" in update
+    assert "encoder_recovery_samples[index]++" in update
+    assert "encoder_clear_signal_fault((MotorId)index)" in update
+    assert "post_reset_activity_ms[index] = now" in update
+
+    wheel = _body(CONTROL, "void control_set_wheel_rpm(const float rpm[MOTOR_COUNT])")
+    assert "post_reset_arming &&" in wheel
+    assert "encoder_health_ready(HAL_GetTick())" in wheel
+    assert "post_reset_encoder_ready(HAL_GetTick())" in wheel
+    manual = _body(CONTROL, "void control_set_manual(uint8_t index, float duty)")
+    assert "post_reset_arming &&" in manual
+    assert "encoder_health_ready(HAL_GetTick())" in manual
+    assert "post_reset_encoder_ready(HAL_GetTick())" in manual
+
+    reset = _body(CONTROL, "void control_reset_fault(void)")
+    assert "clear_encoder_health();" in reset
+    assert "post_reset_arming = 1u;" in reset
+    assert reset.index("halt_all();") < reset.index("post_reset_arming = 1u;")
+
+
 def test_frst_response_lines_are_defined():
     body = _body(PROTOCOL, "static void handle_line(char *line)")
     frst = body.split('strncmp(line, "FRST", 4)', 1)[1].split("if (strncmp(line, \"PING\"", 1)[0]

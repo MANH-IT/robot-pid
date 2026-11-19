@@ -12,6 +12,7 @@ TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim4;
 
 static float stub_rpm[MOTOR_COUNT];
+static int32_t stub_delta[MOTOR_COUNT];
 static uint8_t stub_signal[MOTOR_COUNT];
 static uint32_t stop_calls;
 static uint32_t brake_calls;
@@ -45,10 +46,10 @@ void encoder_sample_all(float dt_sec)
 }
 
 int32_t encoder_get_count(MotorId id) { (void)id; return 0; }
-int32_t encoder_get_delta(MotorId id) { (void)id; return 0; }
+int32_t encoder_get_delta(MotorId id) { return stub_delta[(uint8_t)id]; }
 float encoder_get_rpm(MotorId id) { return stub_rpm[(uint8_t)id]; }
 uint8_t encoder_get_signal_fault(MotorId id) { return stub_signal[(uint8_t)id]; }
-void encoder_clear_signal_fault(MotorId id) { cleared_mask |= (uint8_t)(1u << (uint8_t)id); }
+void encoder_clear_signal_fault(MotorId id) { stub_signal[(uint8_t)id] = 0u; cleared_mask |= (uint8_t)(1u << (uint8_t)id); }
 void encoder_reset(MotorId id) { (void)id; }
 
 void motor_init(void) { }
@@ -77,6 +78,7 @@ static void clear_stubs(void)
     uint8_t i;
     for (i = 0u; i < MOTOR_COUNT; i++) {
         stub_rpm[i] = 0.0f;
+        stub_delta[i] = 0;
         stub_signal[i] = 0u;
     }
     stop_calls = 0u;
@@ -94,6 +96,30 @@ static void run_steps(uint32_t count, uint8_t enabled)
     }
 }
 
+static void arm_encoder_evidence(void)
+{
+    uint8_t i;
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        stub_delta[i] = 1;
+    }
+    harness_tick_ms += 10u;
+    control_step(0.01f, 0u);
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        stub_delta[i] = 0;
+    }
+}
+
+static uint8_t assert_targets_zero(void)
+{
+    float actual[MOTOR_COUNT];
+    uint8_t i;
+    control_get_target_rpm(actual);
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        CHECK(actual[i] == 0.0f);
+    }
+    return 0u;
+}
+
 int main(void)
 {
     float target[MOTOR_COUNT];
@@ -105,52 +131,94 @@ int main(void)
     harness_reset();
     control_init();
     clear_stubs();
+    arm_encoder_evidence();
 
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        stub_delta[i] = 1;
+    }
     target[0] = 0.0f; target[1] = 100.0f; target[2] = 0.0f; target[3] = 0.0f;
     control_set_wheel_rpm(target);
     run_steps(100u, 1u);
     CHECK(control_get_fault_code() == FAULT_ENCODER_FEEDBACK);
     CHECK(control_get_fault_wheel_mask() == 0x02u);
     CHECK(stop_calls > 0u);
-    control_get_target_rpm(actual);
-    for (i = 0u; i < MOTOR_COUNT; i++) CHECK(actual[i] == 0.0f);
+    CHECK(assert_targets_zero() == 0u);
 
-    stub_rpm[MOTOR_M2] = 100.0f;
-    control_stop();
-    target[1] = 100.0f;
-    control_set_wheel_rpm(target);
-    control_set_manual(MOTOR_M1, 0.5f);
-    run_steps(20u, 0u);
+    stub_signal[MOTOR_M2] = 1u;
+    stub_delta[MOTOR_M2] = 0;
+    CHECK(control_fault_reset_is_safe() == 0u);
     CHECK(control_get_fault_code() == FAULT_ENCODER_FEEDBACK);
     CHECK(control_get_fault_wheel_mask() == 0x02u);
 
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        stub_delta[i] = 1;
+    }
+    run_steps(10u, 1u);
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        stub_delta[i] = 0;
+    }
+    CHECK(stub_signal[MOTOR_M2] == 0u);
+    CHECK((cleared_mask & 0x02u) != 0u);
+    CHECK(control_fault_reset_is_safe() == 1u);
     stop_calls = 0u;
+    cleared_mask = 0u;
     control_reset_fault();
     CHECK(control_get_fault_code() == FAULT_NONE);
     CHECK(control_get_fault_wheel_mask() == 0u);
     CHECK(stop_calls > 0u);
     CHECK(cleared_mask == 0x0Fu);
+    CHECK(assert_targets_zero() == 0u);
 
     clear_stubs();
-    target[0] = 100.0f; target[1] = 0.0f; target[2] = 0.0f; target[3] = 100.0f;
+    target[0] = 50.0f; target[1] = 0.0f; target[2] = 0.0f; target[3] = 0.0f;
     control_set_wheel_rpm(target);
-    run_steps(100u, 1u);
-    CHECK(control_get_fault_wheel_mask() == 0x09u);
+    CHECK(assert_targets_zero() == 0u);
+    CHECK(motor_set_calls == 0u);
 
-    control_reset_fault();
-    clear_stubs();
+    stub_signal[MOTOR_M2] = 1u;
+    control_set_wheel_rpm(target);
+    CHECK(assert_targets_zero() == 0u);
+    CHECK(motor_set_calls == 0u);
+    stub_signal[MOTOR_M2] = 0u;
+
+    arm_encoder_evidence();
+    stub_signal[MOTOR_M2] = 1u;
+    control_set_wheel_rpm(target);
+    CHECK(assert_targets_zero() == 0u);
+    stub_signal[MOTOR_M2] = 0u;
+
+    arm_encoder_evidence();
+    control_set_wheel_rpm(target);
+    control_get_target_rpm(actual);
+    CHECK(actual[0] == 50.0f);
+
+    CHECK(control_fault_reset_is_safe() == 0u);
+    control_stop();
     CHECK(control_fault_reset_is_safe() == 1u);
+
+    control_init();
+    clear_stubs();
+    arm_encoder_evidence();
+    stop_calls = 0u;
+
     target[0] = 50.0f; target[1] = 0.0f; target[2] = 0.0f; target[3] = 0.0f;
     control_set_wheel_rpm(target);
     CHECK(control_fault_reset_is_safe() == 0u);
-    stop_calls = 0u;
+    control_stop();
+    CHECK(control_fault_reset_is_safe() == 1u);
     control_reset_fault();
     CHECK(stop_calls > 0u);
-    CHECK(control_fault_reset_is_safe() == 1u);
-    control_get_target_rpm(actual);
-    for (i = 0u; i < MOTOR_COUNT; i++) CHECK(actual[i] == 0.0f);
+    CHECK(assert_targets_zero() == 0u);
 
+    clear_stubs();
     control_set_manual(MOTOR_M3, 0.2f);
+    CHECK(assert_targets_zero() == 0u);
+    CHECK(motor_set_calls == 0u);
+
+    arm_encoder_evidence();
+    control_set_manual(MOTOR_M3, 0.2f);
+    run_steps(1u, 1u);
+    CHECK(motor_set_calls > 0u);
     CHECK(control_fault_reset_is_safe() == 0u);
     control_stop();
     CHECK(control_fault_reset_is_safe() == 1u);

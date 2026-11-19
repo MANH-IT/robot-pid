@@ -58,6 +58,75 @@ def test_reset_fault_sends_stop_before_frst():
     assert kind == "line"
 
 
+def test_reset_fault_clears_targets_and_does_not_replay_old_velocity():
+    link = make_link()
+    link.set_velocity(0.3, -0.2, 0.4)
+    old_rpm = format_rpm(inverse_kinematics(0.3, -0.2, 0.4, link.config))
+    assert old_rpm != "R,0.00,0.00,0.00,0.00\n"
+    assert link._peek_command() == ("periodic", old_rpm)
+    assert link._handle_incoming_line("F,1,5\n") is True
+
+    link.reset_fault()
+
+    snapshot = link.snapshot()
+    assert snapshot["mode"] == "velocity"
+    assert snapshot["target_velocity"] == (0.0, 0.0, 0.0)
+    assert snapshot["target_rpm"] == (0.0, 0.0, 0.0, 0.0)
+    assert snapshot["manual"] == (1, 0.0)
+
+    emitted = []
+    for _ in range(4):
+        kind, line = link._peek_command()
+        emitted.append(line)
+        link._commit_command(kind, expected_line=line)
+
+    assert emitted[0] == "STOP\n"
+    assert emitted[1] == "FRST\n"
+    assert old_rpm not in emitted
+    assert all(line.startswith("R,") for line in emitted[2:])
+    assert all(line == "R,0.00,0.00,0.00,0.00\n" for line in emitted[2:])
+
+
+def test_tcp_reconnect_after_fault_does_not_replay_old_velocity():
+    config = RobotConfig(transport="tcp", tcp_host="1.2.3.4", tcp_port=8080)
+    link = TcpLink(config)
+    link._update_telemetry(Telemetry(1, [0, 0, 0, 0], [0, 0, 0, 0]))
+    link.set_velocity(0.3, 0.0, 0.0)
+    old_rpm = format_rpm(inverse_kinematics(0.3, 0.0, 0.0, config))
+    assert link._handle_incoming_line("F,1,1\n") is True
+
+    link.reset_fault()
+    assert link.reconnect() is True
+
+    emitted = []
+    for _ in range(4):
+        kind, line = link._peek_command()
+        emitted.append(line)
+        link._commit_command(kind, expected_line=line)
+
+    assert emitted[0] == "STOP\n"
+    assert emitted[1] == "FRST\n"
+    assert old_rpm not in emitted
+    assert all(line == "R,0.00,0.00,0.00,0.00\n" for line in emitted[2:])
+
+
+def test_reset_fault_during_tcp_disconnect_keeps_safe_order():
+    config = RobotConfig(transport="tcp", tcp_host="1.2.3.4", tcp_port=8080)
+    link = TcpLink(config)
+    link._update_telemetry(Telemetry(1, [0, 0, 0, 0], [0, 0, 0, 0]))
+    link.set_velocity(0.3, 0.0, 0.0)
+    link._handle_incoming_line("F,1,1\n")
+    link._set_connected(False, "disconnected")
+    link.stop()
+    link.reset_fault()
+
+    assert link._peek_command() == ("stop", "STOP\n")
+    link._commit_command("stop", expected_line="STOP\n")
+    assert link._peek_command() == ("reset_fault", "FRST\n")
+    link._commit_command("reset_fault", expected_line="FRST\n")
+    assert link._peek_command() == ("periodic", "R,0.00,0.00,0.00,0.00\n")
+
+
 def test_incoming_fault_lines_update_snapshot():
     link = make_link()
     assert link._handle_incoming_line("F,1,5\n") is True

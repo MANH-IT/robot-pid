@@ -88,6 +88,10 @@ class RobotLink(object):
 
     def reset_fault(self):
         with self._lock:
+            self._mode = "velocity"
+            self._target_velocity = (0.0, 0.0, 0.0)
+            self._target_rpm = (0.0, 0.0, 0.0, 0.0)
+            self._manual = (1, 0.0)
             self._pending_stop = True
             self._pending_reset_fault = True
 

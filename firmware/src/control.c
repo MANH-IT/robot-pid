@@ -11,12 +11,19 @@
 extern TIM_HandleTypeDef htim2;
 extern TIM_HandleTypeDef htim4;
 
+#define ENCODER_HEALTH_EVIDENCE_MS 2000u
+#define ENCODER_RECOVERY_SAMPLES 10u
+
 static Encoder encoders[MOTOR_COUNT];
 static PidController pids[MOTOR_COUNT];
 static float target_rpm[MOTOR_COUNT];
 static float actual_rpm[MOTOR_COUNT];
 static uint32_t no_feedback_ms[MOTOR_COUNT];
 static uint32_t signal_fault_ms[MOTOR_COUNT];
+static uint32_t encoder_activity_ms[MOTOR_COUNT];
+static uint32_t post_reset_activity_ms[MOTOR_COUNT];
+static uint8_t encoder_recovery_samples[MOTOR_COUNT];
+static uint8_t post_reset_arming;
 static uint8_t feedback_fault;
 static uint8_t feedback_fault_mask;
 static uint8_t fault_code;
@@ -24,6 +31,86 @@ static uint8_t manual_active;
 static uint8_t manual_index;
 static float manual_duty;
 
+
+static void clear_encoder_health(void)
+{
+    uint8_t index;
+    for (index = 0u; index < MOTOR_COUNT; index++) {
+        encoder_activity_ms[index] = 0u;
+        post_reset_activity_ms[index] = 0u;
+        encoder_recovery_samples[index] = 0u;
+    }
+    post_reset_arming = 0u;
+}
+
+static uint8_t encoder_activity_ready(uint32_t now, const uint32_t evidence[MOTOR_COUNT])
+{
+    uint8_t index;
+    for (index = 0u; index < MOTOR_COUNT; index++) {
+        if (evidence[index] == 0u) {
+            return 0u;
+        }
+        if ((uint32_t)(now - evidence[index]) > ENCODER_HEALTH_EVIDENCE_MS) {
+            return 0u;
+        }
+    }
+    return 1u;
+}
+
+static uint8_t encoder_health_ready(uint32_t now)
+{
+    uint8_t index;
+    for (index = 0u; index < MOTOR_COUNT; index++) {
+        if (encoder_get_signal_fault((MotorId)index) != 0u) {
+            return 0u;
+        }
+    }
+    return encoder_activity_ready(now, encoder_activity_ms);
+}
+
+static uint8_t post_reset_encoder_ready(uint32_t now)
+{
+    if (!post_reset_arming) {
+        return 1u;
+    }
+    return encoder_activity_ready(now, post_reset_activity_ms);
+}
+
+static void update_encoder_health(uint32_t now)
+{
+    uint8_t index;
+    int32_t delta;
+    for (index = 0u; index < MOTOR_COUNT; index++) {
+        delta = encoder_get_delta((MotorId)index);
+        if (encoder_get_signal_fault((MotorId)index) != 0u) {
+            encoder_activity_ms[index] = 0u;
+            post_reset_activity_ms[index] = 0u;
+            if (delta != 0) {
+                if (encoder_recovery_samples[index] < ENCODER_RECOVERY_SAMPLES) {
+                    encoder_recovery_samples[index]++;
+                }
+                if (encoder_recovery_samples[index] >= ENCODER_RECOVERY_SAMPLES) {
+                    encoder_clear_signal_fault((MotorId)index);
+                    encoder_recovery_samples[index] = 0u;
+                    encoder_activity_ms[index] = now;
+                    if (post_reset_arming) {
+                        post_reset_activity_ms[index] = now;
+                    }
+                }
+            } else {
+                encoder_recovery_samples[index] = 0u;
+            }
+            continue;
+        }
+        encoder_recovery_samples[index] = 0u;
+        if (delta != 0) {
+            encoder_activity_ms[index] = now;
+            if (post_reset_arming) {
+                post_reset_activity_ms[index] = now;
+            }
+        }
+    }
+}
 
 static float clampf(float value, float low, float high)
 {
@@ -85,6 +172,7 @@ void control_init(void)
     manual_index = MOTOR_M1;
     manual_duty = 0.0f;
     clear_feedback_state();
+    clear_encoder_health();
 
     motor_init();
 }
@@ -136,6 +224,8 @@ static void monitor_feedback(float dt)
         feedback_fault_mask = wheel_mask;
         fault_code = FAULT_ENCODER_FEEDBACK;
         halt_all();
+        clear_encoder_health();
+        post_reset_arming = 1u;
     }
 }
 
@@ -196,6 +286,12 @@ void control_set_wheel_rpm(const float rpm[MOTOR_COUNT])
         return;
     }
 
+    if (post_reset_arming &&
+        (!encoder_health_ready(HAL_GetTick()) || !post_reset_encoder_ready(HAL_GetTick()))) {
+        halt_all();
+        return;
+    }
+
     if (manual_active) {
         manual_active = 0u;
         for (index = 0u; index < MOTOR_COUNT; index++) {
@@ -217,6 +313,7 @@ void control_step(float dt, uint8_t enabled)
     }
 
     encoder_sample_all(dt);
+    update_encoder_health(HAL_GetTick());
     for (index = 0u; index < MOTOR_COUNT; index++) {
         actual_rpm[index] = encoder_get_rpm((MotorId)index);
     }
@@ -277,6 +374,12 @@ uint8_t control_fault_reset_is_safe(void)
             return 0u;
         }
     }
+    if (!encoder_health_ready(HAL_GetTick())) {
+        return 0u;
+    }
+    if (!post_reset_encoder_ready(HAL_GetTick())) {
+        return 0u;
+    }
     return 1u;
 }
 
@@ -284,6 +387,8 @@ void control_reset_fault(void)
 {
     halt_all();
     clear_feedback_state();
+    clear_encoder_health();
+    post_reset_arming = 1u;
 }
 
 uint8_t control_get_fault_code(void)
@@ -299,6 +404,12 @@ uint8_t control_get_fault_wheel_mask(void)
 void control_set_manual(uint8_t index, float duty)
 {
     if (index >= MOTOR_COUNT || feedback_fault) {
+        return;
+    }
+
+    if (post_reset_arming &&
+        (!encoder_health_ready(HAL_GetTick()) || !post_reset_encoder_ready(HAL_GetTick()))) {
+        halt_all();
         return;
     }
 
