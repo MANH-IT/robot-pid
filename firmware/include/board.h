@@ -4,53 +4,57 @@
 #include "stm32f1xx_hal.h"
 
 /* ============================================================
- * BOARD.H – ĐỊNH NGHĨA CHÂN CHO ROBOT MECANUM 4 BÁNH
- * - Encoder: 2 timer phần cứng (TIM2/TIM4) + 2 software (EXTI8, EXTI10)
- * - Motor: RPWM (TIM1) + LPWM (TIM3) 20 kHz — BTS7960
- * - UART: USART2 115200 bps
- * - E-STOP: EXTI0 PC0
- * - LED: PC13 (onboard, active low)
+ * BOARD.H – PINMAP DUY NHẤT CHO ROBOT MECANUM 4 BÁNH
+ * M1 = FL, M2 = FR, M3 = RL, M4 = RR.
+ * - Encoder: M1/M3 dùng TIM2/TIM4 (x4); M2/M4 dùng EXTI A+B (x4).
+ * - Motor: RPWM TIM1_CH1..CH4 + LPWM TIM3_CH1..CH4, 20 kHz (BTS7960).
+ * - UART: USART2 PA2/PA3, 115200 8N1.
+ * - PC0: RESERVED / NOT CONNECTED (không có nút E-STOP vật lý trên robot).
+ * - LED: PC13 (onboard, active low).
+ * - SWDIO/PA13 và SWCLK/PA14 giữ nguyên cấu hình mặc định của SWJ.
  * ============================================================ */
+
+typedef enum {
+    MOTOR_M1 = 0,   /* FL – trước trái */
+    MOTOR_M2 = 1,   /* FR – trước phải */
+    MOTOR_M3 = 2,   /* RL – sau trái */
+    MOTOR_M4 = 3,   /* RR – sau phải */
+    MOTOR_COUNT = 4
+} MotorId;
 
 /* ------------------------------------------------------------
  * 1. ĐẢO CHIỀU BÁNH (khi đấu dây motor/encoder bị ngược)
- * ------------------------------------------------------------
- * Bit 0..3 tương ứng bánh M1..M4.
- * - Nếu MỘT bánh quay ngược chiều tiến: đảo bit của bánh đó ở CẢ HAI mask.
- * - Ví dụ bánh phải (M2, M4) ngược: 0x0A. Cả 4 bánh ngược: 0x0F.
- * - Chỉ đảo MOTOR mà không đảo ENCODER sẽ làm PID hồi tiếp sai dấu
- *   (xe chạy full-speed ngược) — luôn đảo cặp mask cùng bánh.
- * Kiểm tra nhanh: gửi "M,1,0.2" (PWM thủ công) và xem bánh 1 quay tới.
- */
+ * Bit 0..3 tương ứng M1..M4. Luôn đảo cặp MOTOR+ENCODER của cùng bánh.
+ * ------------------------------------------------------------ */
 #define MOTOR_INVERT_MASK   0x0u
 #define ENCODER_INVERT_MASK 0x0u
 
 /* ------------------------------------------------------------
- * 2. ENCODER – 2 TIMER PHẦN CỨNG (TIM2/TIM4) + 2 EXTI SOFTWARE (EXTI10/EXTI8)
+ * 2. ENCODER – TIM2/TIM4 (M1/M3) + EXTI A/B (M2/M4)
  * ------------------------------------------------------------ */
 
-/* --- Encoder M1 (Front Left) – TIM2 --- */
+/* --- Encoder M1 (FL) – TIM2_CH1/CH2 --- */
 #define ENC1_A_PORT         GPIOA
 #define ENC1_A_PIN          GPIO_PIN_0
 #define ENC1_B_PORT         GPIOA
 #define ENC1_B_PIN          GPIO_PIN_1
 #define ENC1_INVERT         (((ENCODER_INVERT_MASK) >> 0u) & 1u)
 
-/* --- Encoder M2 (Front Right) – EXTI10/11 + software (giống bánh 4) --- */
+/* --- Encoder M2 (FR) – PB10 EXTI10 (A) + PB11 EXTI11 (B) --- */
 #define ENC2_A_PORT         GPIOB
 #define ENC2_A_PIN          GPIO_PIN_10
 #define ENC2_B_PORT         GPIOB
 #define ENC2_B_PIN          GPIO_PIN_11
 #define ENC2_INVERT         (((ENCODER_INVERT_MASK) >> 1u) & 1u)
 
-/* --- Encoder M3 (Rear Left) – TIM4 --- */
+/* --- Encoder M3 (RL) – TIM4_CH1/CH2 --- */
 #define ENC3_A_PORT         GPIOB
 #define ENC3_A_PIN          GPIO_PIN_6
 #define ENC3_B_PORT         GPIOB
 #define ENC3_B_PIN          GPIO_PIN_7
 #define ENC3_INVERT         (((ENCODER_INVERT_MASK) >> 2u) & 1u)
 
-/* --- Encoder M4 (Rear Right) – EXTI8 + software --- */
+/* --- Encoder M4 (RR) – PB8 EXTI8 (A) + PB9 EXTI9 (B) --- */
 #define ENC4_A_PORT         GPIOB
 #define ENC4_A_PIN          GPIO_PIN_8
 #define ENC4_B_PORT         GPIOB
@@ -58,7 +62,7 @@
 #define ENC4_INVERT         (((ENCODER_INVERT_MASK) >> 3u) & 1u)
 
 /* ------------------------------------------------------------
- * 3. MOTOR RPWM – TIM1_CH1..CH4 (20 kHz) – BTS7960
+ * 3. RPWM – TIM1_CH1..CH4 (20 kHz) – BTS7960
  * ------------------------------------------------------------ */
 #define MOTOR1_PWM_PORT     GPIOA
 #define MOTOR1_PWM_PIN      GPIO_PIN_8
@@ -70,37 +74,42 @@
 #define MOTOR4_PWM_PIN      GPIO_PIN_11
 
 /* ------------------------------------------------------------
- * 4. MOTOR LPWM – TIM3_CH1..CH4 (20 kHz) – BTS7960
+ * 4. LPWM – TIM3_CH1..CH4 (20 kHz) – BTS7960
  * ------------------------------------------------------------ */
 #define MOTOR1_LPWM_PORT    GPIOA
-#define MOTOR1_LPWM_PIN     GPIO_PIN_6    /* TIM3_CH1 */
+#define MOTOR1_LPWM_PIN     GPIO_PIN_6
 #define MOTOR2_LPWM_PORT    GPIOA
-#define MOTOR2_LPWM_PIN     GPIO_PIN_7    /* TIM3_CH2 */
+#define MOTOR2_LPWM_PIN     GPIO_PIN_7
 #define MOTOR3_LPWM_PORT    GPIOB
-#define MOTOR3_LPWM_PIN     GPIO_PIN_0    /* TIM3_CH3 */
+#define MOTOR3_LPWM_PIN     GPIO_PIN_0
 #define MOTOR4_LPWM_PORT    GPIOB
-#define MOTOR4_LPWM_PIN     GPIO_PIN_1    /* TIM3_CH4 */
+#define MOTOR4_LPWM_PIN     GPIO_PIN_1
 
 /* ------------------------------------------------------------
- * 5. UART2 – GIAO TIẾP NODEMCU V3
+ * 5. USART2 – PA2 TX / PA3 RX → ESP8266 hoặc USB-UART
  * ------------------------------------------------------------ */
 #define UART_TX_PORT        GPIOA
 #define UART_TX_PIN         GPIO_PIN_2
 #define UART_RX_PORT        GPIOA
 #define UART_RX_PIN         GPIO_PIN_3
-#define UART_BAUDRATE       115200u
 
 /* ------------------------------------------------------------
- * 6. E-STOP – NGẮT KHẨN CẤP VẬT LÝ
+ * 6. PC0 – RESERVED / NOT CONNECTED
+ * Robot hiện KHÔNG có nút E-STOP vật lý. Chân này không được cấu hình,
+ * không tạo EXTI và không ảnh hưởng tới trạng thái động cơ.
  * ------------------------------------------------------------ */
-#define ESTOP_PORT          GPIOC
-#define ESTOP_PIN           GPIO_PIN_0
-#define ESTOP_EXTI_IRQn     EXTI0_IRQn
+#define RESERVED_PC0_PORT   GPIOC
+#define RESERVED_PC0_PIN    GPIO_PIN_0
 
 /* ------------------------------------------------------------
- * 7. LED STATUS
+ * 7. LED STATUS & SWD
  * ------------------------------------------------------------ */
 #define LED_PORT            GPIOC
 #define LED_PIN             GPIO_PIN_13
+
+#define SWDIO_PORT          GPIOA
+#define SWDIO_PIN           GPIO_PIN_13
+#define SWCLK_PORT          GPIOA
+#define SWCLK_PIN           GPIO_PIN_14
 
 #endif /* BOARD_H */

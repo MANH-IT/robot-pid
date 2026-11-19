@@ -14,7 +14,7 @@ Thiết kế dây dưới đây được tính lại theo **BOM hiện tại** (
 
 ```
 Pin 5S 18 V (21 V đầy) 4 Ah + BMS
-  P+ ──► Cầu chì 15 A ──► E-STOP ──► Bus pin
+  P+ ──► Cầu chì 15 A ──► [dự phòng: E-STOP cắt công suất, hiện chưa lắp] ──► Bus pin
   P- ───────────────────────────────► Điểm sao GND
                                          │
         ┌────────────────────────────────┼─────────────────────────────┐
@@ -28,12 +28,12 @@ Pin 5S 18 V (21 V đầy) 4 Ah + BMS
         │                          │         │          │             │
    4 × động cơ JGB37-520      STM32 3.3V logic  R_EN/L_EN       (TX/RX 3.3V)
         │
-   Encoder A/B ──► cầu chia 10k/20k ──► PA0/PA1, PA6/PA7, PB6/PB7, PB8/PB9
+    Encoder A/B ──► cầu chia 10k/20k ──► PA0/PA1, PB10/PB11, PB6/PB7, PB8/PB9
 ```
 
 Nguyên tắc:
 
-- Cầu chì và E-STOP nằm **ngay sau pin**, trước mọi buck.
+- Cầu chì nằm **ngay sau pin**, trước mọi buck. Nếu sau này bổ sung E-STOP, đặt tiếp điểm cắt công suất ngay sau cầu chì; robot hiện chưa có E-STOP vật lý.
 - Buck 12 V chỉ nuôi động cơ; buck 5 V nuôi logic; buck 3,3 V chỉ nuôi ESP.
 - Tất cả GND nối về **một điểm sao** tại cực âm pin/BMS.
 
@@ -138,17 +138,16 @@ Kiểm tra: 15 A > 9,4 A đỉnh và ≤ ampacity 14 AWG (15 A); dòng định m
 | Từ | Tới | Dây |
 |---|---|---|
 | Pin P+ | Cầu chì 15 A | 14 AWG đỏ |
-| Cầu chì | E-STOP | 14 AWG đỏ |
-| E-STOP | Bus + (buck 12 V, LM2596) | 14 AWG đỏ |
+| Cầu chì | Bus + (buck 12 V, LM2596) | 14 AWG đỏ |
 | Pin P- | Điểm sao GND | 14 AWG đen |
 | Bus GND | GND các buck, BTS, Blue Pill, ESP | 14–22 AWG đen |
 
-- E-STOP phải có định mức **DC ≥ 20 A** (tiếp điểm DC dễ hàn dính nếu dùng công tắc AC).
+- Robot hiện **chưa có E-STOP vật lý**. Nếu bổ sung, chọn tiếp điểm DC ≥ 20 A (tiếp điểm AC dễ hàn dính) và đặt sau cầu chì để cắt VM 12 V trước driver.
 - Đặt cầu chì sát cực pin nhất có thể.
 
 ### 4.2 Bus 12 V → driver cầu H → động cơ
 
-Firmware điều khiển mỗi bánh bằng **RPWM + LPWM** (8 kênh) — tương thích trực tiếp BTS7960. `motor.c` xuất TIM1 (RPWM) và TIM3 (LPWM) 20 kHz; dừng = cả hai = 0; `motor_brake_all()` = cả hai 100% (phanh tích cực).
+Firmware điều khiển mỗi bánh bằng **RPWM + LPWM** (8 kênh) — tương thích trực tiếp BTS7960. `motor.c` xuất TIM1 (RPWM) và TIM3 (LPWM) 20 kHz; dừng = cả hai = 0; `motor_brake_all()` = cả hai 100% (phanh tích cực, **không được gọi** bởi STOP/timeout/fault). Đổi chiều luôn đưa duty về 0 trong 5 ms rồi tăng lại theo slew rate; duty bị kẹp bởi `MOTOR_DUTY_LIMIT`. Firmware **không điều khiển R_EN/L_EN** — phải nối cố định lên mức active theo module (thường 5 V), nếu không động cơ sẽ không chạy dù PWM đúng. Khi MCU reset/boot hoặc mất nguồn logic, chân EN/PWM không được firmware đảm bảo; cần điện trở kéo mức phần cứng và phải đo mức thực tế trước khi vận hành.
 
 | Driver | Nối |
 |---|---|
@@ -170,7 +169,7 @@ Bảng ghép bánh và encoder:
 | 3 – RL (sau-trái) | PA10 (TIM1_CH3) | PB0 (TIM3_CH3) | PB6 (TIM4_CH1) | PB7 (TIM4_CH2) |
 | 4 – RR (sau-phải) | PA11 (TIM1_CH4) | PB1 (TIM3_CH4) | PB8 (EXTI8) | PB9 (GPIO input) |
 
-> **Tương thích BTS7960:** firmware đã phù hợp 100% với module BTS7960 RPWM/LPWM — không cần đổi firmware. Chỉ cần đảm bảo module được cấp VCC 5 V và EN = 5 V (nếu có switch EN).
+> **Tương thích BTS7960:** firmware đã phù hợp với module BTS7960 RPWM/LPWM — không cần đổi firmware. Chỉ cần đảm bảo module được cấp VCC 5 V và R_EN/L_EN = mức active (thường 5 V). Firmware không sinh tín hiệu Enable.
 
 Lưu ý mức logic:
 
@@ -235,7 +234,7 @@ Dòng qua cầu chia ≈ 5 / 30 kΩ ≈ 0,167 mA
 - Dùng cặp dây xoắn A/B, tránh song song sát dây động cơ.
 - Nếu encoder là open-collector, bật pull-up nội trong firmware (đã bật `GPIO_PULLUP`) hoặc thêm 10 kΩ lên 3,3 V sau cầu chia.
 - Nếu RPM hiển thị âm khi bánh tiến: đặt `ENCx_INVERT 1` trong `firmware/include/board.h`.
-- Bánh 1 & 3 dùng encoder mode phần cứng TIM2/TIM4 nên đếm x4 (**1320 CPR**). Bánh 2 & 4 giải mã mềm chỉ ngắt cạnh A ⇒ **thực tế đếm x2**; firmware dùng **ENCODER4_CPR = 660** nên RPM vẫn báo đúng, nhưng độ phân giải chỉ bằng một nửa. Muốn x4 đầy đủ, cần thêm EXTI cho PB11/PB9 hoặc dùng timer encoder.
+- Cả 4 bánh dùng **1320 CPR** (11 PPR × 30 × 4). Bánh 1 & 3 đếm bằng TIM2/TIM4; bánh 2 & 4 giải mã mềm nhưng đã bật EXTI trên **cả A và B** (PB10/PB11, PB8/PB9) nên cũng x4. Chu kỳ xung kênh A ở 333 RPM ≈ 546 µs; xung quadrature ≈ 7326 count/s mỗi encoder, hai encoder mềm ≈ 14,7 k IRQ/s.
 
 ### 4.6 ST-Link V2
 
@@ -284,11 +283,11 @@ nên phải ngắt 12 V động cơ và rút dây RPWM2/RPWM3 khỏi driver trư
 | PB1 | TIM3_CH4 | LPWM driver #4 |
 | PB6 | TIM4_CH1 | Encoder #3 kênh A (TIM4 encoder) |
 | PB7 | TIM4_CH2 | Encoder #3 kênh B (TIM4 encoder) |
-| PB8 | EXTI8 | Encoder #4 kênh A (giải mã mềm) |
-| PB9 | GPIO input | Encoder #4 kênh B (đọc thụ động) |
-| PB10 | EXTI10 | Encoder #2 kênh A (giải mã mềm) |
-| PB11 | GPIO input | Encoder #2 kênh B (đọc thụ động) |
-| PC0 | EXTI0 | E-STOP (cạnh xuống, pull-up) |
+| PB8 | EXTI8 | Encoder M4 kênh A (giải mã mềm x4) |
+| PB9 | EXTI9 | Encoder M4 kênh B (giải mã mềm x4) |
+| PB10 | EXTI10 | Encoder M2 kênh A (giải mã mềm x4) |
+| PB11 | EXTI11 | Encoder M2 kênh B (giải mã mềm x4) |
+| PC0 | — | RESERVED / NOT CONNECTED (không dùng, không EXTI) |
 | PC13 | LED onboard | Active low |
 | PA13 | SWDIO | ST-Link |
 | PA14 | SWCLK | ST-Link |
@@ -300,27 +299,20 @@ Thứ tự bánh: **#1 = FL, #2 = FR, #3 = RL, #4 = RR**.
 
 ### 4.9 Timer và tần số PWM
 
-- HCLK = 64 MHz (HSI/2 × PLL16); TIM1, TIM2, TIM3, TIM4 đều nhận clock 64 MHz.
-- PWM: Prescaler = 0, ARR = 3199 ⇒ `64 MHz / 3200 = 20 kHz`.
-- TIM1 CH1–CH4 (PA8–PA11) → RPWM bánh 1–4.
-- TIM3 CH1–CH4 (PA6, PA7, PB0, PB1) → LPWM bánh 1–4.
-- TIM2/TIM4 ở encoder mode TI12 → encoder bánh 1 & 3 (x4).
-- Encoder bánh 2 & 4 giải mã mềm qua EXTI10 (PB10) / EXTI8 (PB8), kênh B đọc thụ động.
+- HCLK mặc định = 64 MHz (HSI/2 × PLL16); TIM1/TIM3 (và TIM2/TIM4) đều nhận 64 MHz. Build với `-DROBOT_SYSCLK_HZ=72000000u` nếu có HSE 8 MHz đã xác nhận.
+- PWM: `PSC = 0`, `ARR = ROBOT_SYSCLK_HZ / 20000 - 1` ⇒ 3199 ở 64 MHz (hoặc 3599 ở 72 MHz), luôn 20 kHz.
+- TIM1 CH1–CH4 (PA8–PA11) → RPWM M1–M4.
+- TIM3 CH1–CH4 (PA6, PA7, PB0, PB1) → LPWM M1–M4.
+- TIM2/TIM4 encoder mode TI12 → M1/M3 (x4).
+- M2/M4 giải mã mềm x4 qua EXTI10/11 (PB10/PB11) và EXTI8/9 (PB8/PB9).
 - USART2 (PA2/PA3) @ 115200 8N1.
 
-### 4.10 E-STOP → PC0
+### 4.10 PC0 – RESERVED / NOT CONNECTED
 
-| Tín hiệu | Nối |
-|---|---|
-| Tiếp điểm E-STOP | PC0 (EXTI0) và GND |
-| Chiều kích hoạt | Cạnh xuống (đóng về GND) |
-| Pull | Pull-up nội trong STM32 |
-
-- Khi E-STOP mở/đóng về GND, firmware vào `control_emergency_stop()`: dừng PWM ngay và chốt cờ dừng.
-- Ở boot: nếu pin PC0 đang LOW (nút E-STOP đang giữ), `main.c` gọi `control_emergency_stop()` ngay sau khi khởi tạo → firmware chốt dừng trước khi chạy.
-- Cờ dừng không có lệnh UART để clear; chỉ được xóa khi khởi động lại firmware (nhấn nút reset MCU hoặc cắt nguồn hoàn toàn).
-- Nên dùng E-STOP **hai lớp**: tiếp điểm công suất cắt 12 V động cơ + tiếp điểm tín hiệu về PC0.
-- Không đưa điện áp 12 V/5 V trực tiếp vào PC0; chỉ dùng tiếp điểm khô nối GND.
+- Robot hiện **không có nút E-STOP vật lý**. PC0 không được nối với công tắc, không được cấu hình làm GPIO input/EXTI và không ảnh hưởng tới trạng thái động cơ.
+- Firmware đã bỏ cấu hình EXTI0, ISR, boot check và cờ chốt dừng liên quan đến PC0.
+- `STOP` qua UART/TCP, timeout 500 ms và fault feedback encoder chỉ là dừng điều khiển: PWM 4 bánh = 0, PID/setpoint reset. Không có cơ chế firmware nào cắt nguồn 12 V.
+- Nếu sau này lắp E-STOP thật, dùng tiếp điểm công suất DC ≥ 20 A cắt VM 12 V trước driver, **độc lập với firmware**. Không đưa 12 V/5 V vào chân STM32.
 
 ## 5. Kế hoạch connector
 
@@ -370,13 +362,13 @@ Luôn dán nhãn hai đầu dây; không chỉ dựa vào màu.
 - [ ] Đo 12 V, 5 V, 3,3 V bằng đồng hồ **trước khi** cắm Blue Pill/ESP.
 - [ ] Kiểm tra cực tính pin, XT60, terminal.
 - [ ] Đã nối GND chung (pin, buck, BTS, STM32, ESP, encoder).
-- [ ] Cầu chì 15 A và E-STOP hoạt động, cắt được VM 12 V.
+- [ ] Cầu chì 15 A có mặt đúng vị trí; nếu đã bổ sung E-STOP thì cắt được VM 12 V (robot hiện chưa lắp).
 - [ ] Điện áp ra cầu chia encoder ≤ 3,3 V ở cả hai mức.
 - [ ] Không cấp đồng thời VIN 5 V và 3V3 cho NodeMCU.
 - [ ] ST-Link không nối 5 V; động cơ OFF khi nạp.
 - [ ] BTS7960: RPWM/LPWM đã nối đúng (hardware firmware 8 PWM); GND chung; không cấp 12 V vào chân logic.
-- [ ] E-STOP nối PC0–GND hoạt động, firmware dừng và chốt.
-- [ ] Encoder bánh 2 & 4 nối đúng PB10/PB11 và PB8/PB9; hiểu rằng firmware chỉ đếm x2.
+- [ ] PC0 để RESERVED / NOT CONNECTED; firmware không đọc chân này và không có boot check/latch dừng.
+- [ ] Encoder bánh 2 & 4 nối đúng PB10/PB11 và PB8/PB9; firmware đếm x4 trên cả hai kênh.
 - [ ] Lần đầu cấp nguồn nên dùng nguồn bench có giới hạn dòng.
 - [ ] Kiểm tra chiều quay từng bánh trước khi đặt robot xuống đất.
 
@@ -387,7 +379,7 @@ Các mục dưới đây **chưa có trong BOM hiện tại** nhưng cần cho h
 | Vật tư | Thông số | SL | Ghi chú |
 |---|---|---|---|
 | Cầu chì + đế | 15 A ATO slow-blow | 1 | bắt buộc |
-| Nút dừng khẩn cấp | DC ≥ 20 A | 1 | bắt buộc |
+| Nút dừng khẩn cấp | DC ≥ 20 A | 1 | chưa lắp; khuyến nghị bổ sung để cắt VM 12 V |
 | Level shifter | 74HCT244 hoặc TXS0108E (8 kênh) | 1 | nếu driver cần logic 5 V cho 8 kênh RPWM/LPWM |
 | Tụ 12 V | 1000 µF/25 V | 1–4 | gần driver cầu H |
 | Tụ 5 V | 470 µF/16 V + 100 nF | 1 bộ | đầu vào/ra LM2596 |

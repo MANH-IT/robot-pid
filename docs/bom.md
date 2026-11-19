@@ -27,7 +27,7 @@ Danh sách linh kiện thực tế cho robot Mecanum 4 bánh.
 ```
 Pin Li-ion 5S 18 V (21 V khi đầy) 4 Ah + BMS
    │
-   ├── Cầu chì tổng + Công tắc 3 chân (E-STOP)
+   ├── Cầu chì tổng + Công tắc nguồn (dự phòng lắp E-STOP; hiện chưa có)
    │
    ├── Buck 20 A: 21 V → 12 V ──► VM 4 × driver cầu H ──► 4 × JGB37-520
    │
@@ -41,8 +41,8 @@ Pin Li-ion 5S 18 V (21 V khi đầy) 4 Ah + BMS
 
 ## Ghi chú
 
-- Công tắc 3 chân ≥ 20 A dùng làm công tắc nguồn/E-STOP, nhưng **không thay thế cầu chì**. Cầu chì tổng, tụ lọc nguồn, level shifter (nếu driver cần logic 5 V cho 8 kênh RPWM/LPWM) và điện trở chia áp encoder chưa có trong BOM; xem [pinout.md](pinout.md) mục 9.
-- Firmware có ngõ E-STOP trên PC0/EXTI0: chốt dừng khi có cạnh xuống, và chốt dừng ngay ở boot nếu nút đang giữ; chỉ reset MCU hoặc cắt nguồn mới chạy lại; nên đấu thêm một tiếp điểm E-STOP về PC0–GND bên cạnh tiếp điểm cắt 12 V.
+- Công tắc 3 chân ≥ 20 A (nếu bổ sung) dùng làm công tắc nguồn / E-STOP cắt 12 V, nhưng **không thay thế cầu chì**. Robot hiện chưa lắp E-STOP vật lý. Cầu chì tổng, tụ lọc nguồn, level shifter (nếu driver cần logic 5 V cho 8 kênh RPWM/LPWM) và điện trở chia áp encoder chưa có trong BOM; xem [pinout.md](pinout.md) mục 9.
+- Firmware **không có ngõ E-STOP phần cứng**: PC0 là `RESERVED / NOT CONNECTED`, không cấu hình EXTI0, không boot check, không cờ chốt. `STOP` qua UART/TCP, timeout 500 ms và fault encoder chỉ dừng điều khiển (PWM = 0), không cắt nguồn động cơ. Muốn dừng khẩn cấp thực sự cần thêm mạch ngắt công suất 12 V độc lập với firmware.
 - Buck 12 V phải chịu được dòng khởi động lớn của 4 động cơ (12,8 A stall); dùng dây 14 AWG cho nhánh nguồn động cơ.
 - NodeMCU V3 thay ESP-01S: firmware `esp8266/src/main.cpp` dùng UART0 qua `Serial.swap()` (GPIO13/RX, GPIO15/TX), 115200 8N1, logic 3,3 V; có USB CH340G để nạp firmware.
 - Cấp nguồn NodeMCU V3 qua **VIN 5 V** (regulator onboard) hoặc USB. Nếu cấp 3,3 V trực tiếp vào chân 3V3 thì **ngắt USB** để tránh backfeed; không cấp 5 V vào chân 3V3.
@@ -51,6 +51,6 @@ Pin Li-ion 5S 18 V (21 V khi đầy) 4 Ah + BMS
 - BTS7960 ghi 43 A là dòng đỉnh của chip/module; dòng stall thực mỗi JGB37-520 chỉ ~3,2 A. Vẫn dùng dây 14 AWG cho nhánh 12 V và giữ nhánh ngắn.
 - Firmware điều khiển **RPWM/LPWM** cho mỗi bánh (TIM1/TIM3) — tương thích trực tiếp BTS7960; xem [pinout.md](pinout.md) mục 4.2.
 - Encoder Hall của JGB37-520 thường dùng 5 V: dùng cầu chia 10 kΩ/20 kΩ hoặc level shifter trước khi vào STM32 3,3 V.
-- ESP8266 chạy như cầu nối trong suốt TCP ↔ UART; firmware STM32 không cần biết WiFi. Cấu hình: [esp8266.md](esp8266.md).
+- ESP8266 chuyển tiếp dòng `T/V/F` giữa TCP và UART; firmware STM32 không cần biết WiFi. Cấu hình: [esp8266.md](esp8266.md).
 - Host hỗ trợ cả USB-UART có dây và WiFi TCP (`python3 main.py --tcp <IP_ESP>:8080`).
 - Sơ đồ đấu dây chi tiết: [pinout.md](pinout.md).

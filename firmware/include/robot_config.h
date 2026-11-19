@@ -3,49 +3,66 @@
 
 /* ============================================================
  * ROBOT_CONFIG.H – THÔNG SỐ CẤU HÌNH ROBOT MECANUM 4 BÁNH
- * Cập nhật: Pinout mới (2 timer + 2 EXTI, 8 PWM RPWM/LPWM BTS7960)
  * ============================================================ */
+
+/* Clock thực tế của firmware: HSI/2 × PLL16 = 64 MHz.
+ * board Blue Pill thường có thạch anh 8 MHz, nhưng nhiều clone sai tần số
+ * nên mặc định vẫn dùng HSI. Nếu đã xác nhận HSE 8 MHz trên robot, build với
+ * -DROBOT_SYSCLK_HZ=72000000u; PWM_ARR tự động đổi để giữ 20 kHz. */
+#ifndef ROBOT_SYSCLK_HZ
+#define ROBOT_SYSCLK_HZ     64000000u
+#endif
+
+/* TIM1 (APB2) và TIM3 (APB1, clock ×2 vì APB1 divider = 2) đều chạy ở
+ * ROBOT_SYSCLK_HZ với cấu hình RCC hiện tại. */
+#define PWM_FREQUENCY_HZ    20000u
+#if (ROBOT_SYSCLK_HZ % PWM_FREQUENCY_HZ) != 0u
+#error "ROBOT_SYSCLK_HZ must be an integer multiple of PWM_FREQUENCY_HZ"
+#endif
+#define PWM_TIM_ARR         ((ROBOT_SYSCLK_HZ / PWM_FREQUENCY_HZ) - 1u)
+#define PWM_TIM_PSC         0u
 
 /* Chu kỳ điều khiển & truyền thông:
  * - 10 ms (100 Hz) cho PID
  * - 20 ms (50 Hz) cho telemetry
  * - 500 ms timeout mất lệnh */
-#define ROBOT_CONTROL_PERIOD_MS     10u    /* 100 Hz – PID */
-#define ROBOT_TELEMETRY_PERIOD_MS   20u    /* 50 Hz – telemetry */
-#define ROBOT_UART_TIMEOUT_MS       500u   /* mất lệnh → dừng */
+#define ROBOT_CONTROL_PERIOD_MS     10u
+#define ROBOT_TELEMETRY_PERIOD_MS   20u
+#define ROBOT_UART_TIMEOUT_MS       500u
 
-/* Hình học robot (đo thực tế trước khi chạy PID):
- * - R = 0.04 m (bánh Ø80 mm)
- * - k = (wheelbase + track) / 2
- * - YAW_ARM_M = k */
-#define WHEEL_RADIUS_M      0.04f    /* bánh Mecanum Ø80 mm */
-#define WHEELBASE_M         0.25f    /* khoảng cách tâm bánh trước–sau */
-#define TRACK_WIDTH_M       0.20f    /* khoảng cách tâm bánh trái–phải */
+/* Hình học robot (đo thực tế trước khi chạy PID): */
+#define WHEEL_RADIUS_M      0.04f
+#define WHEELBASE_M         0.25f
+#define TRACK_WIDTH_M       0.20f
 #define YAW_ARM_M           ((WHEELBASE_M + TRACK_WIDTH_M) * 0.5f)
 
-/* Encoder:
- * - ENCODER_CPR = 1320 (11 PPR × 30 × 4) cho bánh 1 & 3 (encoder phần cứng TIM2/TIM4)
- * - ENCODER4_CPR = 660 (x2) cho bánh 2 & 4 vì chỉ ngắt cạnh A (giải mã mềm)
- *   (RPM báo đúng, nhưng độ phân giải chỉ bằng một nửa)
- * - MAX_WHEEL_RPM = 333 (JGB37-520 12V) */
-#define ENCODER_CPR         1320.0f  /* counts/vòng trục ra, bánh 1 & 3 (x4) */
-#define ENCODER4_CPR        660.0f   /* counts/vòng trục ra, bánh 2 & 4 (x2) */
-#define MAX_WHEEL_RPM       333.0f   /* JGB37-520 12V */
+/* Encoder JGB37-520: 11 PPR motor × hộp giảm tốc 1:30 × giải mã x4.
+ * Cả 4 bánh dùng chung CPR: M1/M3 qua TIM2/TIM4, M2/M4 qua EXTI A+B. */
+#define ENCODER_PPR_MOTOR   11.0f
+#define ENCODER_GEAR_RATIO  30.0f
+#define ENCODER_DECODE_MULT 4.0f
+#define ENCODER_CPR         (ENCODER_PPR_MOTOR * ENCODER_GEAR_RATIO * ENCODER_DECODE_MULT)
+#define MAX_WHEEL_RPM       333.0f
+
+/* Giám sát mất tín hiệu encoder: có lệnh chạy nhưng RPM đo = 0 hoặc tín
+ * hiệu A/B sai quá lâu thì chốt dừng; chỉ xóa bằng reset fault rõ ràng. */
+#define ENCODER_FAULT_TARGET_RPM    5.0f
+#define ENCODER_FAULT_RPM_EPS       0.5f
+#define ENCODER_NO_FEEDBACK_MS      1000u
 
 /* Đảo chiều nếu cần (sau khi test thực tế) */
 #define VY_INVERTED         0
 #define OMEGA_INVERTED      0
 
-/* PWM:
- * - ARR = 3199, prescaler = 0 → 64 MHz (HSI/2 ×16) / 3200 = 20 kHz */
-#define PWM_TIM_ARR         3199u    /* 64 MHz (HSI) / 20 kHz - 1 */
-#define PWM_FREQUENCY_HZ    20000u
+/* Motor/BTS7960:
+ * - duty bị kẹp trong [-MOTOR_DUTY_LIMIT, +MOTOR_DUTY_LIMIT].
+ * - đổi chiều đưa PWM về 0 trong MOTOR_REVERSE_HOLD_MS rồi tăng lại với
+ *   tốc độ MOTOR_SLEW_RATE_PER_SEC (đơn vị duty/s). */
+#define MOTOR_DUTY_LIMIT            1.0f
+#define MOTOR_REVERSE_HOLD_MS       5u
+#define MOTOR_SLEW_RATE_PER_SEC     40.0f
 
-/* PID:
- * - Kp, Ki, Kd: hệ số P/I/D mặc định
- * - I term kẹp trong [-0.5, 0.5]
- * - D filter alpha = 0.30
- * - Dead-zone mặc định = 0.08 */
+/* PID: */
 #define PID_KP_DEFAULT      0.0035f
 #define PID_KI_DEFAULT      0.015f
 #define PID_KD_DEFAULT      0.00015f
@@ -56,16 +73,7 @@
 #define PID_D_FILTER_ALPHA  0.30f
 #define DEADZONE_DEFAULT    0.08f
 
-/* An toàn:
- * - E-STOP trên PC0 (EXTI0, cạnh xuống, pull-up).
- *   - Ở boot: main.c kiểm tra mức pin; nếu LOW → chốt emergency_flag.
- *   - Cờ emergency_flag chỉ xóa khi khởi động lại firmware. */
-
-/* UART & Protocol:
- * - Baudrate 115200
- * - Line max 96 ký tự
- * - Ring buffer 256 byte
- * - TX buffer 128 byte */
+/* UART & Protocol: */
 #define UART_BAUDRATE       115200u
 #define PROTOCOL_LINE_MAX   96u
 #define RX_RING_SIZE        256u

@@ -49,11 +49,6 @@ int main(void)
     control_init();
     protocol_init();
     MX_EXTI_NVIC_Init();
-    /* Sau khi NVIC đã bật: poll bắt nút E-STOP đang giữ (LOW) từ boot;
-     * cạnh xuống sau thời điểm này do ISR bắt. Chốt dừng nếu cần. */
-    if (HAL_GPIO_ReadPin(ESTOP_PORT, ESTOP_PIN) == GPIO_PIN_RESET) {
-        control_emergency_stop();
-    }
     MX_IWDG_Init();
 
     HAL_UART_Receive_IT(&huart2, &rx_byte, 1u);
@@ -73,6 +68,7 @@ int main(void)
             if (dt <= 0.0f) dt = 0.001f;
             enabled = protocol_is_alive(now);
             control_step(dt, enabled);
+            protocol_process_fault_event();
         }
 
         if ((uint32_t)(now - last_telemetry) >= ROBOT_TELEMETRY_PERIOD_MS) {
@@ -93,16 +89,24 @@ static void SystemClock_Config(void)
     RCC_OscInitTypeDef osc = {0};
     RCC_ClkInitTypeDef clocks = {0};
 
-    /* Dùng HSI nội 64 MHz (HSI/2 x16) để tránh phụ thuộc thạch anh ngoài
-     * (nhiều board Blue Pill clone có thạch anh sai tần số/không chạy),
-     * đảm bảo baudrate USART2 = 115200 đúng và clock ổn định.
-     * PWM_TIM_ARR = 3199 -> 64 MHz / 3200 = 20 kHz. */
+    /* Mặc định HSI nội 64 MHz (HSI/2 x16): nhiều Blue Pill clone có thạch anh
+     * ngoài sai tần số. Nếu đã xác nhận HSE 8 MHz, build với
+     * -DROBOT_SYSCLK_HZ=72000000u để dùng HSE/PLL x9 = 72 MHz.
+     * PWM_TIM_ARR được tính từ ROBOT_SYSCLK_HZ để luôn giữ 20 kHz. */
+#if ROBOT_SYSCLK_HZ == 72000000u
+    osc.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+    osc.HSEState = RCC_HSE_ON;
+    osc.PLL.PLLState = RCC_PLL_ON;
+    osc.PLL.PLLSource = RCC_PLLSOURCE_HSE;
+    osc.PLL.PLLMUL = RCC_PLL_MUL9;
+#else
     osc.OscillatorType = RCC_OSCILLATORTYPE_HSI;
     osc.HSIState = RCC_HSI_ON;
     osc.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
     osc.PLL.PLLState = RCC_PLL_ON;
     osc.PLL.PLLSource = RCC_PLLSOURCE_HSI_DIV2;
     osc.PLL.PLLMUL = RCC_PLL_MUL16;
+#endif
 
     if (HAL_RCC_OscConfig(&osc) != HAL_OK) {
         Error_Handler();
@@ -124,7 +128,7 @@ static void MX_TIM1_PWM_Init(void)
     TIM_OC_InitTypeDef channel = {0};
 
     htim1.Instance = TIM1;
-    htim1.Init.Prescaler = 0u;
+    htim1.Init.Prescaler = PWM_TIM_PSC;
     htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
     htim1.Init.Period = PWM_TIM_ARR;
     htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
@@ -189,7 +193,7 @@ static void MX_TIM3_PWM_Init(void)
     TIM_OC_InitTypeDef channel = {0};
 
     htim3.Instance = TIM3;
-    htim3.Init.Prescaler = 0u;
+    htim3.Init.Prescaler = PWM_TIM_PSC;
     htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
     htim3.Init.Period = PWM_TIM_ARR;
     htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
@@ -240,6 +244,8 @@ static void MX_GPIO_Init(void)
     __HAL_RCC_GPIOB_CLK_ENABLE();
     __HAL_RCC_GPIOC_CLK_ENABLE();
 
+    /* PA13/PA14 (SWDIO/SWCLK) giữ nguyên chế độ SWJ mặc định sau reset. */
+
     /* LED PC13 */
     HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);
     init.Pin = LED_PIN;
@@ -248,37 +254,33 @@ static void MX_GPIO_Init(void)
     init.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(LED_PORT, &init);
 
-    /* ENC2 A (PB10) – EXTI10 */
+    /* ENC2 A (PB10, EXTI10) + B (PB11, EXTI11) – giải mã quadrature x4 */
     init.Pin = ENC2_A_PIN;
     init.Mode = GPIO_MODE_IT_RISING_FALLING;
     init.Pull = GPIO_PULLUP;
     init.Speed = GPIO_SPEED_FREQ_HIGH;
     HAL_GPIO_Init(ENC2_A_PORT, &init);
 
-    /* ENC2 B (PB11) – GPIO in */
     init.Pin = ENC2_B_PIN;
-    init.Mode = GPIO_MODE_INPUT;
+    init.Mode = GPIO_MODE_IT_RISING_FALLING;
     init.Pull = GPIO_PULLUP;
+    init.Speed = GPIO_SPEED_FREQ_HIGH;
     HAL_GPIO_Init(ENC2_B_PORT, &init);
 
-    /* ENC4 A (PB8) – EXTI8 */
+    /* ENC4 A (PB8, EXTI8) + B (PB9, EXTI9) – giải mã quadrature x4 */
     init.Pin = ENC4_A_PIN;
     init.Mode = GPIO_MODE_IT_RISING_FALLING;
     init.Pull = GPIO_PULLUP;
     init.Speed = GPIO_SPEED_FREQ_HIGH;
     HAL_GPIO_Init(ENC4_A_PORT, &init);
 
-    /* ENC4 B (PB9) – GPIO in */
     init.Pin = ENC4_B_PIN;
-    init.Mode = GPIO_MODE_INPUT;
+    init.Mode = GPIO_MODE_IT_RISING_FALLING;
     init.Pull = GPIO_PULLUP;
+    init.Speed = GPIO_SPEED_FREQ_HIGH;
     HAL_GPIO_Init(ENC4_B_PORT, &init);
 
-    /* E-stop PC0 – EXTI0 */
-    init.Pin = ESTOP_PIN;
-    init.Mode = GPIO_MODE_IT_FALLING;
-    init.Pull = GPIO_PULLUP;
-    HAL_GPIO_Init(ESTOP_PORT, &init);
+    /* PC0 giữ RESERVED / NOT CONNECTED: không cấu hình GPIO hay EXTI. */
 
     /* NVIC cho EXTI bật sau trong MX_EXTI_NVIC_Init() */
 }
@@ -289,8 +291,6 @@ static void MX_EXTI_NVIC_Init(void)
     HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
     HAL_NVIC_SetPriority(EXTI15_10_IRQn, 1u, 0u);
     HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
-    HAL_NVIC_SetPriority(EXTI0_IRQn, 0u, 0u);
-    HAL_NVIC_EnableIRQ(EXTI0_IRQn);
 }
 
 static void MX_IWDG_Init(void)
@@ -413,7 +413,11 @@ void EXTI9_5_IRQHandler(void)
 {
     if (__HAL_GPIO_EXTI_GET_IT(ENC4_A_PIN) != RESET) {
         __HAL_GPIO_EXTI_CLEAR_IT(ENC4_A_PIN);
-        control_encoder_isr(3u);
+        control_encoder_isr(MOTOR_M4);
+    }
+    if (__HAL_GPIO_EXTI_GET_IT(ENC4_B_PIN) != RESET) {
+        __HAL_GPIO_EXTI_CLEAR_IT(ENC4_B_PIN);
+        control_encoder_isr(MOTOR_M4);
     }
 }
 
@@ -421,15 +425,11 @@ void EXTI15_10_IRQHandler(void)
 {
     if (__HAL_GPIO_EXTI_GET_IT(ENC2_A_PIN) != RESET) {
         __HAL_GPIO_EXTI_CLEAR_IT(ENC2_A_PIN);
-        control_encoder_isr(1u);
+        control_encoder_isr(MOTOR_M2);
     }
-}
-
-void EXTI0_IRQHandler(void)
-{
-    if (__HAL_GPIO_EXTI_GET_IT(ESTOP_PIN) != RESET) {
-        __HAL_GPIO_EXTI_CLEAR_IT(ESTOP_PIN);
-        control_emergency_stop();
+    if (__HAL_GPIO_EXTI_GET_IT(ENC2_B_PIN) != RESET) {
+        __HAL_GPIO_EXTI_CLEAR_IT(ENC2_B_PIN);
+        control_encoder_isr(MOTOR_M2);
     }
 }
 

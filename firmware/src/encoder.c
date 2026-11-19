@@ -1,18 +1,10 @@
 #include "encoder.h"
-#include "board.h"
 
-/* ============================================================
- * ENCODER.H – API CHO 4 ENCODER JGB37-520
- * - Encoder 1 & 3: TIM2/TIM4 encoder mode (phần cứng, x4)
- * - Encoder 2 & 4: EXTI10/EXTI8 + software quadrature decode (x2)
- * ============================================================ */
+#include "robot_config.h"
 
-/* Khai báo extern các timer handle từ main.c */
-extern TIM_HandleTypeDef htim2;
-extern TIM_HandleTypeDef htim3;
-extern TIM_HandleTypeDef htim4;
-
-/* Bảng chuyển trạng thái quadrature x4 */
+/* Bảng chuyển state cũ -> state mới cho quadrature x4.
+ * Index = (prev_state << 2) | state; giá trị 0 = chuyển không hợp lệ
+ * (nhiễu hoặc hai kênh đổi cùng lúc) nên không cộng count. */
 static const int8_t quadrature_table[16] = {
      0, -1,  1,  0,
      1,  0,  0, -1,
@@ -20,101 +12,79 @@ static const int8_t quadrature_table[16] = {
      0,  1, -1,  0
 };
 
-/* Đọc trạng thái chân A và B của encoder:
- * - a = 1 nếu HIGH, ngược lại 0
- * - b = 1 nếu HIGH, ngược lại 0
- * Trả về (a<<1)|b */
-static uint8_t read_state(Encoder *enc)
+static Encoder *registry[MOTOR_COUNT];
+
+static uint8_t read_state(const Encoder *enc)
 {
     uint8_t a = (HAL_GPIO_ReadPin(enc->port_a, enc->pin_a) == GPIO_PIN_SET) ? 1u : 0u;
     uint8_t b = (HAL_GPIO_ReadPin(enc->port_b, enc->pin_b) == GPIO_PIN_SET) ? 1u : 0u;
     return (uint8_t)((a << 1) | b);
 }
 
-/* Khởi tạo encoder:
- * - id: mã encoder (1..4)
- * - timer: con trỏ TIM (NULL cho encoder phần mềm (bánh 2 & 4))
- * - port/pin_a, port/pin_b: chân A/B của encoder
- * - invert: đảo chiều đếm (0 = bình thường, 1 = đảo)
- * Nếu timer != NULL, bật TIM encoder mode và reset counter. */
-void encoder_init(Encoder *enc, EncoderId id,
-                  TIM_HandleTypeDef *timer,
+static void observe_levels(Encoder *enc)
+{
+    uint8_t a = (HAL_GPIO_ReadPin(enc->port_a, enc->pin_a) == GPIO_PIN_SET) ? 1u : 0u;
+    uint8_t b = (HAL_GPIO_ReadPin(enc->port_b, enc->pin_b) == GPIO_PIN_SET) ? 1u : 0u;
+
+    enc->seen_levels |= a ? 0x02u : 0x01u;
+    enc->seen_levels |= b ? 0x08u : 0x04u;
+}
+
+static Encoder *get_encoder(MotorId id)
+{
+    if ((uint8_t)id >= MOTOR_COUNT) {
+        return NULL;
+    }
+    return registry[id];
+}
+
+void encoder_init(Encoder *enc, MotorId id, TIM_HandleTypeDef *timer,
                   GPIO_TypeDef *port_a, uint16_t pin_a,
                   GPIO_TypeDef *port_b, uint16_t pin_b,
-                  uint8_t invert)
+                  float cpr, uint8_t invert)
 {
-    enc->id          = id;
-    enc->timer       = timer;
-    enc->port_a      = port_a;
-    enc->pin_a       = pin_a;
-    enc->port_b      = port_b;
-    enc->pin_b       = pin_b;
-    enc->invert      = invert;
-    enc->sw_count    = 0;
-    enc->last_count  = 0;
-    enc->prev_state  = read_state(enc);
+    if (enc == NULL || (uint8_t)id >= MOTOR_COUNT) {
+        return;
+    }
+
+    enc->id = id;
+    enc->timer = timer;
+    enc->port_a = port_a;
+    enc->pin_a = pin_a;
+    enc->port_b = port_b;
+    enc->pin_b = pin_b;
+    enc->invert = invert;
+    enc->cpr = cpr;
+    enc->count = 0;
+    enc->last_count = 0;
+    enc->last_delta = 0;
+    enc->rpm = 0.0f;
+    enc->seen_levels = 0u;
+    enc->transition_seen = 0u;
+    enc->signal_fault = 0u;
+    enc->signal_window_ms = 0u;
+    enc->prev_state = read_state(enc);
+
+    registry[id] = enc;
 
     if (timer != NULL) {
         HAL_TIM_Encoder_Start(timer, TIM_CHANNEL_ALL);
         __HAL_TIM_SET_COUNTER(timer, 0);
+        enc->count = 0;
+        enc->last_count = 0;
     }
 }
 
-/* Lấy delta (số xung thay đổi) của encoder:
- * - Timer phần cứng: đọc __HAL_TIM_GET_COUNTER và xử lý tràn 16-bit.
- * - Encoder phần mềm (bánh 2 & 4): đọc enc->sw_count (không reset ở đây để tránh lỗi RPM).
- * Trả về delta đã áp dụng invert nếu cần. */
-int32_t encoder_take_delta(Encoder *enc)
+/* ISR: chỉ đọc 2 chân, tra bảng và cộng bộ đếm. Không tính RPM,
+ * không gọi HAL_ có blocking, không delay. */
+void encoder_handle_edge(MotorId id)
 {
-    int32_t current_count = 0;
-    int32_t delta;
-
-    if (enc->timer != NULL) {
-        current_count = (int32_t)__HAL_TIM_GET_COUNTER(enc->timer);
-    } else {
-        uint32_t primask = __get_PRIMASK();
-        __disable_irq();
-        current_count = enc->sw_count;
-        if (primask == 0u) {
-            __enable_irq();
-        }
-    }
-
-    delta = current_count - enc->last_count;
-
-    if (enc->timer != NULL) {
-        if (delta > 32767)  delta -= 65536;
-        if (delta < -32768) delta += 65536;
-    }
-
-    enc->last_count = current_count;
-
-    return enc->invert ? -delta : delta;
-}
-
-/* Tính RPM từ delta xung:
- * RPM = (delta / CPR / dt_sec) * 60
- * cpr = số xung mỗi vòng, dt_sec = thời gian giữa 2 lần đọc (s). */
-float encoder_get_rpm(Encoder *enc, int32_t delta, float cpr, float dt_sec)
-{
-    (void)enc;
-    if (dt_sec <= 0.0f || cpr <= 0.0f) {
-        return 0.0f;
-    }
-    return ((float)delta / cpr / dt_sec) * 60.0f;
-}
-
-/* Xử lý cạnh encoder cho encoder phần mềm (bánh 2 & 4):
- * - Nếu timer != NULL: bỏ qua (encoder phần cứng xử lý).
- * - Nếu timer == NULL: đọc trạng thái A/B, dùng bảng quadrature để tính delta
- *   và cộng vào enc->sw_count. */
-void encoder_handle_edge(Encoder *enc)
-{
+    Encoder *enc = get_encoder(id);
     uint8_t state;
     uint8_t index;
     int8_t delta;
 
-    if (enc->timer != NULL) {
+    if (enc == NULL || enc->timer != NULL) {
         return;
     }
 
@@ -122,25 +92,144 @@ void encoder_handle_edge(Encoder *enc)
     index = (uint8_t)((enc->prev_state << 2) | state);
     delta = quadrature_table[index & 0x0Fu];
 
-    enc->sw_count += delta;
-    enc->prev_state = state;
+    if (delta != 0) {
+        enc->count = (int32_t)((uint32_t)enc->count + (uint32_t)delta);
+        enc->prev_state = state;
+        enc->transition_seen = 1u;
+    }
 }
 
-/* Reset encoder:
- * - Timer phần cứng: reset counter về 0.
- * - Encoder phần mềm: reset sw_count về 0.
- * - last_count về 0 (để lần đọc tiếp theo tính delta đúng). */
-void encoder_reset(Encoder *enc)
+/* Một lần lấy mẫu cho cả 4 encoder trong cùng chu kỳ PID. */
+void encoder_sample_all(float dt_sec)
 {
+    uint8_t id;
+    uint32_t step_ms;
+
+    for (id = 0u; id < MOTOR_COUNT; id++) {
+        Encoder *enc = get_encoder((MotorId)id);
+        int32_t current;
+        int32_t delta;
+        uint32_t primask;
+
+        if (enc == NULL) {
+            continue;
+        }
+
+        primask = __get_PRIMASK();
+        __disable_irq();
+        if (enc->timer != NULL) {
+            current = (int32_t)__HAL_TIM_GET_COUNTER(enc->timer);
+        } else {
+            current = enc->count;
+        }
+        if (primask == 0u) {
+            __enable_irq();
+        }
+
+        if (enc->timer != NULL) {
+            delta = (int16_t)((uint16_t)current - (uint16_t)enc->last_count);
+        } else {
+            delta = current - enc->last_count;
+        }
+
+        if (enc->invert) {
+            delta = -delta;
+        }
+
+        if (delta != 0) {
+            enc->transition_seen = 1u;
+        }
+
+        step_ms = (uint32_t)(dt_sec * 1000.0f + 0.5f);
+        observe_levels(enc);
+        enc->signal_window_ms += step_ms;
+        if (enc->signal_window_ms >= ENCODER_NO_FEEDBACK_MS) {
+            if (enc->transition_seen && (enc->seen_levels & 0x0Fu) != 0x0Fu) {
+                enc->signal_fault = 1u;
+            } else {
+                enc->signal_fault = 0u;
+            }
+            enc->seen_levels = 0u;
+            enc->transition_seen = 0u;
+            enc->signal_window_ms = 0u;
+        }
+
+        if (enc->timer != NULL) {
+            enc->count = current;
+        }
+        enc->last_count = current;
+        enc->last_delta = delta;
+
+        if (enc->cpr > 0.0f && dt_sec > 0.0f) {
+            enc->rpm = ((float)delta * 60.0f) / (enc->cpr * dt_sec);
+        } else {
+            enc->rpm = 0.0f;
+        }
+    }
+}
+
+int32_t encoder_get_count(MotorId id)
+{
+    Encoder *enc = get_encoder(id);
+    return enc == NULL ? 0 : (int32_t)enc->count;
+}
+
+int32_t encoder_get_delta(MotorId id)
+{
+    Encoder *enc = get_encoder(id);
+    return enc == NULL ? 0 : (int32_t)enc->last_delta;
+}
+
+float encoder_get_rpm(MotorId id)
+{
+    Encoder *enc = get_encoder(id);
+    return enc == NULL ? 0.0f : enc->rpm;
+}
+
+uint8_t encoder_get_signal_fault(MotorId id)
+{
+    Encoder *enc = get_encoder(id);
+    return enc == NULL ? 0u : enc->signal_fault;
+}
+
+void encoder_clear_signal_fault(MotorId id)
+{
+    Encoder *enc = get_encoder(id);
+    if (enc != NULL) {
+        enc->signal_fault = 0u;
+        enc->seen_levels = 0u;
+        enc->transition_seen = 0u;
+        enc->signal_window_ms = 0u;
+    }
+}
+
+void encoder_reset(MotorId id)
+{
+    Encoder *enc = get_encoder(id);
+    uint32_t primask;
+
+    if (enc == NULL) {
+        return;
+    }
+
     if (enc->timer != NULL) {
         __HAL_TIM_SET_COUNTER(enc->timer, 0);
     } else {
-        uint32_t primask = __get_PRIMASK();
+        primask = __get_PRIMASK();
         __disable_irq();
-        enc->sw_count = 0;
+        enc->count = 0;
         if (primask == 0u) {
             __enable_irq();
         }
     }
+
+    enc->count = 0;
     enc->last_count = 0;
+    enc->last_delta = 0;
+    enc->rpm = 0.0f;
+    enc->seen_levels = 0u;
+    enc->transition_seen = 0u;
+    enc->signal_fault = 0u;
+    enc->signal_window_ms = 0u;
+    enc->prev_state = read_state(enc);
 }

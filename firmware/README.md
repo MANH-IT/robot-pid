@@ -17,8 +17,14 @@ Nếu chưa có PlatformIO:
 pip install platformio
 ```
 
-Board: `bluepill_f103c8`, framework `stm32cube`, clock 64 MHz từ HSI nội (HSI/2 × PLL16).
-Upload mặc định dùng ST-Link (`env:bluepill_f103c8`).
+Board: `bluepill_f103c8`, framework `stm32cube`, clock mặc định 64 MHz từ HSI nội (HSI/2 × PLL16).
+Nếu HSE 8 MHz trên board đã được xác nhận, build 72 MHz bằng:
+
+```bash
+PLATFORMIO_BUILD_FLAGS="-D USE_HAL_DRIVER -D STM32F103xB -I include -DROBOT_SYSCLK_HZ=72000000u" pio run -d firmware
+```
+
+`PWM_TIM_ARR` tự đổi (3199 → 3599) để giữ PWM 20 kHz. Upload mặc định dùng ST-Link (`env:bluepill_f103c8`).
 
 ### Nạp dự phòng qua USART1 (khi ST-Link báo `init mode failed`)
 
@@ -43,13 +49,13 @@ pio run -e bluepill_stlink_reset -t upload
 
 | File | Nhiệm vụ |
 |---|---|
-| `src/main.c` | Clock, GPIO, TIM1/TIM3 PWM, TIM2/TIM4 encoder, USART2, vòng lặp 10 ms |
-| `src/encoder.c` | TIM2/TIM4 phần cứng + giải mã mềm cho bánh 2 & 4 (x2) |
+| `src/main.c` | Clock, GPIO, TIM1/TIM3 PWM, TIM2/TIM4 encoder, EXTI A/B cho M2/M4, USART2, vòng lặp 10 ms |
+| `src/encoder.c` | API dùng chung: TIM2/TIM4 cho M1/M3, giải mã mềm x4 bằng EXTI cho M2/M4 |
 | `src/pid.c` | PID anti-windup, derivative-on-measurement, dead-zone feedforward |
 | `src/motor.c` | RPWM (TIM1) + LPWM (TIM3) cho BTS7960 |
-| `src/control.c` | 4 PID, động học nghịch, manual, E-STOP, timeout |
-| `src/protocol.c` | Parser UART dòng lệnh, telemetry 50 Hz |
-| `include/board.h` | Chân encoder, RPWM/LPWM, UART, E-STOP, LED |
+| `src/control.c` | 4 PID, động học nghịch, manual, STOP/fault encoder, timeout |
+| `src/protocol.c` | Parser UART dòng lệnh, telemetry 50 Hz, STOP, FRST và sự kiện F |
+| `include/board.h` | Chân encoder, RPWM/LPWM, UART, LED; PC0 `RESERVED / NOT CONNECTED` |
 | `include/robot_config.h` | Hình học, CPR, gain mặc định, chu kỳ, timeout |
 
 ## Thông số mặc định
@@ -58,10 +64,9 @@ pio run -e bluepill_stlink_reset -t upload
 #define WHEEL_RADIUS_M 0.04f
 #define WHEELBASE_M 0.25f
 #define TRACK_WIDTH_M 0.20f
-#define ENCODER_CPR 1320.0f   /* bánh 1 & 3, x4 (11×30×4) */
-#define ENCODER4_CPR 660.0f   /* bánh 2 & 4, x2 (11×30×2) */
+#define ENCODER_CPR (11.0f * 30.0f * 4.0f)  /* 1320, dùng cho cả 4 bánh */
 #define MAX_WHEEL_RPM 333.0f
-#define PWM_TIM_ARR 3199u     /* 64 MHz HSI / 20 kHz - 1 */
+#define PWM_TIM_ARR ((ROBOT_SYSCLK_HZ / PWM_FREQUENCY_HZ) - 1u) /* 3199 @64MHz, 3599 @72MHz */
 #define ROBOT_CONTROL_PERIOD_MS 10u
 #define ROBOT_TELEMETRY_PERIOD_MS 20u
 #define ROBOT_UART_TIMEOUT_MS 500u
@@ -70,6 +75,14 @@ pio run -e bluepill_stlink_reset -t upload
 #define PID_KD_DEFAULT 0.00015f
 #define DEADZONE_DEFAULT 0.08f
 ```
+
+`motor.c` đổi chiều qua duty = 0 (`MOTOR_REVERSE_HOLD_MS`) rồi tăng dần theo
+`MOTOR_SLEW_RATE_PER_SEC`; `MOTOR_DUTY_LIMIT` là trần duty (hạ xuống sau khi đo dòng).
+Nếu có lệnh chạy nhưng encoder không có xung hoặc tín hiệu A/B sai trong
+`ENCODER_NO_FEEDBACK_MS`, firmware chốt dừng và lưu mã/bánh lỗi. `STOP` và RPM 0
+không xóa fault; chỉ lệnh UART `FRST` mới clear khi đang có fault, manual tắt và
+cả 4 setpoint RPM bằng 0. Kết quả là `F,0,0`; lỗi là `FRST,ERR,NOFAULT` hoặc
+`FRST,ERR,UNSAFE`. Firmware cũng phát sự kiện `F,<code>,<mask>` khi latch đổi.
 
 Các thông số này **phải được hiệu chuẩn** theo robot thật, xem `docs/calibration.md`.
 
@@ -90,12 +103,13 @@ Trong `include/board.h`:
 
 ## Vòng lặp chính
 
-1. `protocol_process()`: lấy byte từ ring buffer, parse dòng lệnh.
+1. `protocol_process()`: lấy byte từ ring buffer, parse dòng lệnh, xử lý `FRST`.
 2. Mỗi 10 ms:
    - đọc delta 4 encoder,
    - tính RPM thực,
-   - nếu timeout (>500 ms): PWM = 0, reset PID,
-   - nếu có lệnh: chạy 4 PID, cập nhật PWM.
+   - chạy `control_step()`,
+   - phát sự kiện `F,<code>,<mask>` nếu latch fault đổi,
+   - nếu timeout (>500 ms): PWM = 0, reset PID.
 3. Mỗi 20 ms: gửi telemetry.
 4. Mỗi 500 ms: nhấp nháy LED PC13.
 
@@ -114,5 +128,8 @@ Trong `include/board.h`:
 - Nếu host gửi lệnh `V,...`, cả host và firmware đều tính động học nghịch; phải dùng chung `WHEEL_RADIUS_M`, `WHEELBASE_M`, `TRACK_WIDTH_M`.
 - Nếu host gửi lệnh `R,...`, chỉ host cần đúng hình học; firmware chỉ chạy PID tốc độ.
 - Telemetry gửi RPM ×10 dạng số nguyên, không dùng printf float.
-- **E-STOP**: nút bấm normally-open (NO), ngắt xuống (falling edge). Cờ `emergency_flag` chỉ xóa khi reset MCU hoặc cắt nguồn hoàn toàn – không có lệnh UART để clear.
-- Cân nhắc thêm tiếp điểm E-STOP vật lý cắt 12 V động cơ để đảm bảo an toàn tuyệt đối.
+- **Không có E-STOP vật lý**: PC0 là `RESERVED / NOT CONNECTED`; firmware không cấu hình EXTI0, không đọc chân này và không có boot check/latch dừng.
+- `STOP` (UART/TCP), timeout 500 ms và fault feedback encoder chỉ dừng điều khiển: PWM 4 bánh về 0, PID/setpoint được reset. Không có lệnh nào cắt nguồn động cơ.
+- Fault encoder là latch: lưu `FAULT_ENCODER_FEEDBACK` + mask bánh, không tự clear khi RPM về 0, `STOP`, timeout hay manual. Lệnh `FRST` clear khi `control_fault_reset_is_safe()` đúng; lỗi trả `FRST,ERR,NOFAULT` hoặc `FRST,ERR,UNSAFE` và không đổi trạng thái. Sự kiện `F,<code>,<mask>` chỉ gửi khi latch đổi.
+- R_EN/L_EN của BTS7960 không do firmware điều khiển. Trạng thái lúc MCU reset/boot phụ thuộc mạch kéo mức phần cứng; phải đo thực tế, không giả định an toàn.
+- Muốn dừng khẩn cấp thực sự phải bổ sung mạch ngắt công suất 12 V động cơ độc lập với firmware.

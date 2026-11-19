@@ -85,9 +85,12 @@ class TcpLink(RobotLink):
                     buffer += chunk
                     while b"\n" in buffer:
                         raw, buffer = buffer.split(b"\n", 1)
-                        telemetry = parse_telemetry(raw.decode("ascii", "ignore"))
+                        line = raw.decode("ascii", "ignore")
+                        telemetry = parse_telemetry(line)
                         if telemetry is not None:
                             self._update_telemetry(telemetry)
+                        else:
+                            self._handle_incoming_line(line)
                     if len(buffer) > 4096:
                         buffer = buffer[-4096:]
             except Exception as exc:

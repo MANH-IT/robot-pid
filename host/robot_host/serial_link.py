@@ -57,6 +57,8 @@ class SerialLink(RobotLink):
                     telemetry = parse_telemetry(line)
                     if telemetry is not None:
                         self._update_telemetry(telemetry)
+                    else:
+                        self._handle_incoming_line(line)
             except Exception as exc:
                 self._set_connected(False, str(exc))
                 # Mất kết nối: xóa target + xếp STOP để lần nối lại không

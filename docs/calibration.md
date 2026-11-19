@@ -5,7 +5,7 @@ Thông số trong repo là điểm khởi đầu. Robot chỉ chạy tốt sau k
 ## 0. Chuẩn bị an toàn
 
 1. Kê bánh khỏi mặt bàn hoặc đặt robot trong khu vực trống, không có người.
-2. Có công tắc dừng khẩn cấp cắt nguồn 12 V động cơ; nếu đấu thêm E-STOP về PC0, lưu ý firmware chốt dừng khi có cạnh xuống, và cũng chốt dừng ngay nếu nút đang giữ LOW tại thời điểm boot; chỉ reset MCU hoặc cắt nguồn mới chạy lại được.
+2. Robot hiện **chưa có nút E-STOP vật lý**. Khi hiệu chuẩn, phải có sẵn cách ngắt công suất động cơ (ví dụ công tắc/cầu chì cắt 12 V trước driver) do người thao tác điều khiển; firmware chỉ có `STOP` phần mềm và timeout 500 ms, không cắt nguồn. PC0 là `RESERVED / NOT CONNECTED`.
 3. Kiểm tra chiều quay bánh trước khi cho robot chạy trên mặt đất.
 4. Mở GUI:
 
@@ -34,7 +34,7 @@ Với bánh đã kê (xe kê cao, bánh quay không tải):
 
 > **Quan trọng:** đảo motor mà không đảo encoder của cùng bánh sẽ làm PID hồi tiếp sai dấu (xe chạy full-speed ngoài kiểm soát). Luôn thử với bánh kê cao và tay sẵn sàng ngắt nguồn.
 
-> **Lưu ý bánh 2 (FR) & 4 (RR):** firmware chỉ ngắt cạnh A của encoder 2 (PB10) / encoder 4 (PB8) và đọc B thụ động (PB11 / PB9), nên đếm **x2** thay vì x4. Firmware dùng CPR riêng `ENCODER4_CPR = 660` cho cả hai bánh nên RPM báo **đúng**, nhưng độ phân giải chỉ bằng một nửa. Trước khi hiệu chuẩn odometry, lưu ý độ nhiễu cao hơn của bánh 2 & 4; muốn x4 đầy đủ cần thêm EXTI cho PB11/PB9 hoặc dùng timer encoder.
+> **Bánh 2 (FR) & 4 (RR):** firmware đã bật EXTI trên cả hai kênh A/B (PB10/PB11 và PB8/PB9) nên đếm **x4**, dùng chung `ENCODER_CPR = 1320`. Tuy nhiên giải mã mềm không có bộ lọc phần cứng như TIM2/TIM4: khi chạy 333 RPM hãy quan sát RPM có giật/nhiễu hay mất xung; nếu có, kiểm tra dây xoắn đôi, cầu chia áp và mức logic trước khi chỉnh PID.
 
 Kiểm tra nhanh bằng lệnh:
 
@@ -212,7 +212,7 @@ Nếu không dừng, kiểm tra:
 - [ ] Đi ngang đúng chiều.
 - [ ] Xoay đúng chiều.
 - [ ] Timeout 500 ms hoạt động.
-- [ ] E-STOP vật lý hoạt động (cắt 12 V và/hoặc ngõ PC0 chốt dừng).
+- [ ] Đã có cách ngắt công suất 12 V động cơ độc lập với firmware (robot chưa lắp E-STOP vật lý).
 - [ ] Driver BTS7960 tương thích trực tiếp với firmware (8 PWM RPWM/LPWM).
-- [ ] Encoder bánh 2 & 4 dùng CPR riêng 660 (RPM báo đúng; chấp nhận độ phân giải x2 hoặc đã nâng cấp lên x4).
+- [ ] Cả 4 encoder dùng CPR 1320 (x4); bánh 2 & 4 giải mã mềm trên cả A/B đã kiểm tra ở tốc độ tối đa.
 - [ ] Vùng chạy không có vật cản ngoài kịch bản test.

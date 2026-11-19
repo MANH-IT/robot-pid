@@ -1,0 +1,91 @@
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HARNESS = ROOT / "host" / "tests" / "firmware_harness"
+INCLUDES = [
+    "-I" + str(HARNESS),
+    "-I" + str(ROOT / "firmware" / "src"),
+    "-I" + str(ROOT / "firmware" / "include"),
+]
+FLAGS = ["-std=c99", "-Wall", "-Wextra", "-Werror"]
+
+
+def _build_and_run(tmp_path, name, sources):
+    binary = tmp_path / name
+    command = ["gcc"] + FLAGS + INCLUDES + [str(source) for source in sources]
+    command += ["-lm", "-o", str(binary)]
+    compiled = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    assert compiled.returncode == 0, compiled.stderr
+    result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert name.upper().replace("_", "_") + "_OK" in result.stdout, result.stdout
+
+
+def test_control_logic_harness(tmp_path):
+    _build_and_run(
+        tmp_path,
+        "control_harness",
+        [
+            HARNESS / "hal_stub.c",
+            ROOT / "firmware" / "src" / "control.c",
+            HARNESS / "control_main.c",
+        ],
+    )
+
+
+def test_protocol_logic_harness(tmp_path):
+    _build_and_run(
+        tmp_path,
+        "protocol_harness",
+        [
+            HARNESS / "hal_stub.c",
+            ROOT / "firmware" / "src" / "protocol.c",
+            HARNESS / "protocol_main.c",
+        ],
+    )
+
+
+def test_old_firmware_ignores_frst_and_f_events(tmp_path):
+    old_source = tmp_path / "old_protocol.c"
+    shown = subprocess.run(
+        ["git", "show", "HEAD:firmware/src/protocol.c"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert shown.returncode == 0, shown.stderr
+    old_source.write_text(shown.stdout, encoding="utf-8")
+    _build_and_run(
+        tmp_path,
+        "old_protocol_harness",
+        [
+            HARNESS / "hal_stub.c",
+            old_source,
+            HARNESS / "protocol_old_main.c",
+        ],
+    )
+
+
+def test_encoder_logic_harness(tmp_path):
+    _build_and_run(
+        tmp_path,
+        "encoder_harness",
+        [
+            HARNESS / "hal_stub.c",
+            ROOT / "firmware" / "src" / "encoder.c",
+            HARNESS / "encoder_main.c",
+        ],
+    )
+
+
+def test_motor_logic_harness(tmp_path):
+    _build_and_run(
+        tmp_path,
+        "motor_harness",
+        [
+            HARNESS / "hal_stub.c",
+            ROOT / "firmware" / "src" / "motor.c",
+            HARNESS / "motor_main.c",
+        ],
+    )

@@ -11,8 +11,11 @@ from .protocol import (
     format_manual,
     format_pid,
     format_ping,
+    format_reset_fault,
     format_rpm,
     format_stop,
+    parse_fault_event,
+    parse_reset_response,
 )
 
 
@@ -34,8 +37,13 @@ class RobotLink(object):
         self._target_rpm = (0.0, 0.0, 0.0, 0.0)
         self._manual = (1, 0.0)
         self._pending_stop = False
+        self._pending_reset_fault = False
         self._pending_ping = False
         self._pending_lines = deque()
+        self._fault_code = 0
+        self._fault_mask = 0
+        self._reset_ok = None
+        self._reset_error = ""
         self.odometry = Odometry(config)
 
     def start(self):
@@ -78,6 +86,11 @@ class RobotLink(object):
             self._target_rpm = (0.0, 0.0, 0.0, 0.0)
             self._pending_stop = True
 
+    def reset_fault(self):
+        with self._lock:
+            self._pending_stop = True
+            self._pending_reset_fault = True
+
     def ping(self):
         with self._lock:
             self._pending_ping = True
@@ -105,6 +118,24 @@ class RobotLink(object):
             self._telemetry_monotonic = time.monotonic()
             self.odometry.update(telemetry.rpm_actual, telemetry.t_ms)
 
+    def _handle_incoming_line(self, line):
+        event = parse_fault_event(line)
+        if event is not None:
+            with self._lock:
+                self._fault_code = event.code
+                self._fault_mask = event.mask
+                if event.code == 0:
+                    self._reset_ok = True
+                    self._reset_error = ""
+            return True
+        response = parse_reset_response(line)
+        if response is not None:
+            with self._lock:
+                self._reset_ok = response.ok
+                self._reset_error = response.reason
+            return True
+        return False
+
     def _peek_command(self):
         """Trả về (kind, line) của lệnh kế tiếp mà KHÔNG dequeue.
 
@@ -113,6 +144,8 @@ class RobotLink(object):
         with self._lock:
             if self._pending_stop:
                 return "stop", format_stop()
+            if self._pending_reset_fault:
+                return "reset_fault", format_reset_fault()
             if self._pending_ping:
                 return "ping", format_ping()
             if self._pending_lines:
@@ -143,6 +176,9 @@ class RobotLink(object):
             if kind == "stop":
                 if self._pending_stop:
                     self._pending_stop = False
+            elif kind == "reset_fault":
+                if self._pending_reset_fault:
+                    self._pending_reset_fault = False
             elif kind == "ping":
                 if self._pending_ping:
                     self._pending_ping = False
@@ -177,6 +213,10 @@ class RobotLink(object):
                 "target_velocity": self._target_velocity,
                 "target_rpm": self._target_rpm,
                 "manual": self._manual,
+                "fault_code": self._fault_code,
+                "fault_mask": self._fault_mask,
+                "reset_ok": self._reset_ok,
+                "reset_error": self._reset_error,
             }
 
     def telemetry_fresh(self):

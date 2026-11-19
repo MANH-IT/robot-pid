@@ -1,12 +1,15 @@
 """Dữ liệu và phép biến đổi cho bản đồ odometry X-Y.
 
-Module này không phụ thuộc Tkinter để có thể tái sử dụng cho Web UI sau này:
+Module này không phụ thuộc Tkinter để dễ kiểm thử và tái sử dụng:
 - TrajectoryHistory: lịch sử pose có giới hạn, lấy mẫu, thống kê, reset trail.
 - MapViewport: chuyển đổi world (mét) ↔ screen (pixel), zoom/pan/fit.
 """
 
 import math
 from collections import deque, namedtuple
+
+
+MAP_HEADING_OFFSET_DEG = 180.0
 
 
 TrajectoryPoint = namedtuple(

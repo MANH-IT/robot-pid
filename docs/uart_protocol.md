@@ -19,7 +19,7 @@ Nối chéo TX/RX, nối chung GND. Không nối 5 V của Blue Pill với ESP82
 Host có thể kết nối theo hai cách:
 
 - **USB-UART có dây:** `/dev/ttyUSB0` hoặc `COMx`, dùng trực tiếp giao thức dưới đây.
-- **WiFi qua ESP8266:** NodeMCU V3 làm cầu nối trong suốt TCP ↔ UART. Laptop mở TCP tới ESP và gửi đúng các dòng lệnh; không cần thêm lớp giao thức. Xem [esp8266.md](esp8266.md).
+- **WiFi qua ESP8266:** NodeMCU V3 chuyển tiếp dòng `T/V/F` giữa TCP ↔ UART. Laptop mở TCP tới ESP và gửi đúng các dòng lệnh; không cần thêm lớp giao thức. Xem [esp8266.md](esp8266.md).
 
 ## 2. Host → STM32
 
@@ -50,8 +50,8 @@ Có thể bỏ tiền tố `V,` khi gửi đúng 3 số:
 > **Host GUI gửi gì?** `main.py`/GUI tự tính động học nghịch (theo `--wheelbase`,
 > `--track`, `--wheel-radius`, `--invert-vy`, `--invert-omega`) rồi gửi `R,...`
 > để các cờ CLI có hiệu lực trên robot thật. Firmware vẫn chấp nhận `V,...`
-> (ví dụ `web_control.py` gửi trực tiếp) và tự tính với `VY_INVERTED`/
-> `OMEGA_INVERTED` trong `robot_config.h`.
+> gửi trực tiếp và tự tính với `VY_INVERTED`/`OMEGA_INVERTED` trong
+> `robot_config.h`.
 
 ### 2.2 Lệnh RPM trực tiếp
 
@@ -78,7 +78,25 @@ STOP\n
 
 Đặt setpoint 0, reset PID, PWM về 0 ngay. Các chu kỳ sau PID giữ 0 RPM; driver để bánh quay tự do (coast).
 
-### 2.4 Ping
+### 2.4 Xóa fault latch
+
+```
+FRST\n
+```
+
+Lệnh này chỉ clear latch `FAULT_ENCODER_FEEDBACK` khi đang có fault **và** an toàn:
+không có bánh nào ở chế độ manual `M,...` và cả 4 setpoint RPM đang bằng 0.
+
+- Thành công: `F,0,0\n` (đồng thời là sự kiện clear).
+- Không có fault: `FRST,ERR,NOFAULT\n`.
+- Có setpoint/manual: `FRST,ERR,UNSAFE\n`.
+
+Khi lỗi, firmware **không đổi trạng thái fault** và **không cập nhật alive timeout**.
+Khi thành công, firmware halt PWM, xóa latch/PID/setpoint rồi đánh dấu alive; setpoint
+cũ không được chạy lại. Host GUI/TCP gửi `STOP\n` rồi `FRST\n` trên cùng kết nối.
+Firmware cũ không nhận lệnh này và sẽ bỏ qua dòng `FRST`.
+
+### 2.5 Ping
 
 ```
 PING\n
@@ -86,7 +104,7 @@ PING\n
 
 Phản hồi: `PONG\n`.
 
-### 2.5 Chỉnh PID online
+### 2.6 Chỉnh PID online
 
 ```
 P,<index>,<kp>,<ki>,<kd>\n
@@ -101,7 +119,7 @@ Ví dụ:
 P,1,0.0035,0.015,0.00015
 ```
 
-### 2.6 Chỉnh bù dead-zone online
+### 2.7 Chỉnh bù dead-zone online
 
 ```
 D,<index>,<deadzone>\n
@@ -117,7 +135,7 @@ D,1,0.08
 D,2,0.09
 ```
 
-### 2.7 PWM thủ công để hiệu chuẩn
+### 2.8 PWM thủ công để hiệu chuẩn
 
 ```
 M,<index>,<duty>\n
@@ -160,6 +178,23 @@ Nghĩa là RPM thực `[71.6, 71.6, 71.6, 71.6]`, RPM đặt `[-1.0, 2.0, -3.0, 
 
 Gửi RPM ×10 để tránh printf số thực trên MCU, giảm flash và CPU.
 
+Sự kiện fault chỉ được gửi khi trạng thái latch thay đổi:
+
+```
+F,<code>,<mask>\n
+```
+
+- `code = 0`: không có fault; `code = 1`: `FAULT_ENCODER_FEEDBACK`.
+- `mask`: bit 0..3 tương ứng M1..M4, gửi ở hệ thập phân; ví dụ `5` là M1 + M3.
+- Sau `FRST` thành công, firmware gửi `F,0,0\n`. Firmware/host cũ bỏ qua dòng này.
+
+Ví dụ:
+
+```
+F,1,9
+F,0,0
+```
+
 ## 4. Timeout an toàn
 
 - Firmware chỉ chạy PID khi đã nhận ít nhất một lệnh hợp lệ.
@@ -173,15 +208,14 @@ Gửi RPM ×10 để tránh printf số thực trên MCU, giảm flash và CPU.
 
 Các dòng lệnh không hợp lệ không được tính là "alive".
 
-## 4.1 E-STOP phần cứng
+## 4.1 STOP phần mềm (không phải E-STOP phần cứng)
 
-- Chân PC0 là ngõ vào E-STOP (EXTI0, cạnh xuống, pull-up nội). Tiếp điểm E-STOP nối PC0–GND.
-- Khi kích hoạt, firmware gọi `control_emergency_stop()`: dừng PWM ngay, reset PID, đặt setpoint 0 và bật cờ `emergency_flag`.
-- Ở boot: nếu PC0 đang LOW (nút E-STOP đang giữ), `main.c` chốt dừng ngay từ đầu.
-- Cờ này **chốt** cho tới khi khởi động lại firmware: mọi lệnh `V`, `R`, `M` sau đó đều bị bỏ qua; `STOP` cũng không xóa cờ.
-- Cách duy nhất để chạy lại là reset MCU (nút reset) hoặc cắt nguồn hoàn toàn.
+- Robot hiện **không có nút E-STOP vật lý**; PC0 là `RESERVED / NOT CONNECTED`, firmware không đọc chân này và không dùng EXTI0.
+- Lệnh `STOP` được giữ nguyên: firmware gọi `control_stop()`, đưa duty PWM của cả 4 bánh về 0, reset PID/setpoint và đưa controller về trạng thái an toàn.
+- Timeout 500 ms và fault feedback encoder dùng cùng cơ chế dừng điều khiển này.
+- Không có cờ chốt dừng từ phần cứng: sau `STOP`, một lệnh `V`/`R`/`M` hợp lệ mới cho robot chạy lại. Fault encoder là latch riêng: `STOP` và RPM 0 **không** clear; chỉ lệnh `FRST` hợp lệ mới clear (xem 2.4). `FRST` không tự chạy lại setpoint cũ.
 - Telemetry vẫn tiếp tục gửi 50 Hz với RPM thực và setpoint 0.
-- Nên dùng E-STOP hai lớp: cắt 12 V động cơ bằng tiếp điểm công suất và đưa tín hiệu về PC0.
+- Các cơ chế trên **không cắt nguồn động cơ**. Dừng khẩn cấp thực sự cần mạch ngắt công suất 12 V độc lập với firmware.
 
 ## 5. Ví dụ một phiên
 
@@ -199,7 +233,7 @@ Host → V,0.0000,0.0000,0.0000
 - Không có CRC/checksum. Trong môi trường nhiễu mạnh nên nâng cấp framing nhị phân có header + length + CRC.
 - Parser dùng `strtof`, chấp nhận khoảng trắng quanh dấu phẩy.
 - Dòng quá dài bị bỏ qua toàn bộ cho đến ký tự xuống dòng tiếp theo.
-- `PING` và `STOP` được xử lý trước khi parse số.
+- `PING`, `STOP` và `FRST` được xử lý trước khi parse số; chỉ khớp đúng cả dòng.
 - Nếu cần thêm lệnh, giữ nguyên các lệnh cũ để không phá vỡ host.
 - Khi dùng WiFi, byte có thể đến theo gói TCP không trùng với ranh giới dòng; host và firmware đều phải đệm và tách theo `\n`. Link TCP trong host đã xử lý việc này.
 - WiFi có thể thêm trễ 5–50 ms; khi hiệu chuẩn PID nên dùng USB-UART để giảm jitter.

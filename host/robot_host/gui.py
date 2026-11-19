@@ -19,7 +19,12 @@ from .profiles import (
     profiles_dir,
     save_profile,
 )
-from .odometry_map import MapViewport, TrajectoryHistory, body_to_world_velocity
+from .odometry_map import (
+    MAP_HEADING_OFFSET_DEG,
+    MapViewport,
+    TrajectoryHistory,
+    body_to_world_velocity,
+)
 from .pulse import analyze_step, build_plan
 from .theme import PALETTES, THEME_NAMES, contrast_fg
 from .ui_prefs import load_prefs, save_prefs
@@ -60,7 +65,7 @@ class RobotGUI(object):
     """Giao diện Tkinter điều khiển robot Mecanum:
     - Hiển thị telemetry, odometry, biểu đồ
     - Điều khiển chuyển động, PWM thủ công, PID online
-    - E-STOP khẩn cấp, log"""
+    - STOP phần mềm gửi lệnh dừng điều khiển, log"""
     def __init__(self, link, config, simulated=False, theme="light", onboarding=True):
         set_theme(theme)
         self.theme_name = current_theme()
@@ -90,8 +95,8 @@ class RobotGUI(object):
         self._chart_offset_s = 0.0
         self._chart_paused = False
         self._chart_cursor_x = None
-        self._estop_blink = True
-        self._estop_button_color = GREEN
+        self._stop_blink = True
+        self._stop_button_color = GREEN
         self._pulse_active = False
         self._pulse_after_id = None
         self._pulse_plan = []
@@ -329,7 +334,7 @@ class RobotGUI(object):
         return outer, body
 
     def _build_header(self):
-        """Xây dựng header: logo, status, E-STOP button"""
+        """Xây dựng header: logo, status, nút STOP phần mềm"""
         header = tk.Frame(self.root, bg=HEADER_BG, height=76)
         header.grid(row=0, column=0, sticky="ew")
         header.grid_propagate(False)
@@ -407,8 +412,17 @@ class RobotGUI(object):
 
         self._button(
             inner,
-            "E-STOP",
-            self._emergency_stop,
+            "RESET FAULT",
+            self._reset_fault,
+            kind="neutral",
+            size=10,
+            width=12,
+            pady=11,
+        ).pack(side="right", padx=(0, 8))
+        self._button(
+            inner,
+            "STOP",
+            self._software_stop,
             kind="danger",
             size=12,
             width=12,
@@ -576,9 +590,10 @@ class RobotGUI(object):
                 "slider Tịnh tiến/Xoay đổi tốc độ.",
             ),
             (
-                "Dừng khẩn cấp",
-                "Nhấn Space hoặc nút E-STOP đỏ bất cứ lúc nào. "
-                "Robot cũng tự dừng khi mất telemetry quá 500 ms.",
+                "Dừng điều khiển (STOP)",
+                "Nhấn Space hoặc nút STOP đỏ để gửi lệnh dừng điều khiển. "
+                "Robot cũng tự dừng khi mất telemetry quá 500 ms. "
+                "Robot chưa có E-STOP vật lý cắt nguồn động cơ.",
             ),
         )
         for number, (title, description) in enumerate(steps, 1):
@@ -1364,7 +1379,7 @@ class RobotGUI(object):
                 button = self._button(
                     pad,
                     "STOP",
-                    self._emergency_stop,
+                    self._software_stop,
                     kind="danger",
                     size=10,
                     width=5,
@@ -1759,7 +1774,7 @@ class RobotGUI(object):
         self._label(
             body,
             "Bậc thang: ON = độ rộng, OFF = độ rộng. Vuông: OFF = chu kỳ - độ rộng.\n"
-            "WASD / RPM trực tiếp / PWM / E-STOP / ẩn cửa sổ đều dừng xung.",
+            "WASD / RPM trực tiếp / PWM / STOP / ẩn cửa sổ đều dừng xung.",
             size=8,
             color=DIM,
             justify="left",
@@ -1941,9 +1956,9 @@ class RobotGUI(object):
         return direction
 
     def _on_key_press(self, event):
-        """Xử lý phím nhấn: space = E-STOP, W/A/S/D/Q/E = chuyển động"""
+        """Xử lý phím nhấn: space = STOP phần mềm, W/A/S/D/Q/E = chuyển động"""
         if event.keysym.lower() == "space":
-            self._emergency_stop()
+            self._software_stop()
             return
         direction = self._direction_for(event)
         if direction:
@@ -2000,12 +2015,19 @@ class RobotGUI(object):
             scale = 1.0 / math.sqrt(2.0)
         self.link.set_velocity(vx * scale, vy * scale, omega)
 
-    def _emergency_stop(self):
-        """E-STOP: gửi STOP, clear directions, dừng xung, log warning"""
+    def _software_stop(self):
+        """Gửi STOP phần mềm: clear directions, dừng xung, log warning"""
         self.directions.clear()
         self._pulse_stop(send_stop=False)
         self.link.stop()
-        self._log("STOP khẩn cấp đã gửi", "warn")
+        self._log("STOP điều khiển đã gửi (không cắt nguồn động cơ)", "warn")
+
+    def _reset_fault(self):
+        """Gửi STOP rồi FRST: xóa latch, không tự khởi động lại động cơ."""
+        self.directions.clear()
+        self._pulse_stop(send_stop=False)
+        self.link.reset_fault()
+        self._log("RESET FAULT đã gửi (STOP trước FRST)", "warn")
 
     def _pulse_wheels(self):
         """Danh sách chỉ số bánh (0..3) đang chọn cho xung."""
@@ -3376,9 +3398,9 @@ class RobotGUI(object):
         view = self._map_view if view is None else view
         scale = view.pixels_per_m
         center_x, center_y = view.world_to_screen(point.x, point.y)
-        theta = point.theta
-        forward_x, forward_y = math.cos(theta), -math.sin(theta)
-        left_x, left_y = -math.sin(theta), -math.cos(theta)
+        display_theta = point.theta + math.radians(MAP_HEADING_OFFSET_DEG)
+        forward_x, forward_y = math.cos(display_theta), -math.sin(display_theta)
+        left_x, left_y = -math.sin(display_theta), -math.cos(display_theta)
 
         body_length = max(20.0, (self.config.wheelbase_m + 0.10) * scale)
         body_width = max(14.0, (self.config.track_width_m + 0.08) * scale)
@@ -3716,22 +3738,22 @@ class RobotGUI(object):
         if snapshot["connected"] and fresh:
             status = "MÔ PHỎNG" if self.simulated else "ĐÃ KẾT NỐI"
             color = YELLOW if self.simulated else GREEN
-            # Đặt lại màu E-STOP khi có kết nối
-            self._estop_button_color = GREEN
+            # Đặt lại màu nút STOP khi có kết nối
+            self._stop_button_color = GREEN
         elif snapshot["connected"]:
             status = "CHỜ TELEMETRY"
             color = YELLOW
-            self._estop_button_color = YELLOW
+            self._stop_button_color = YELLOW
         else:
             status = "MẤT KẾT NỐI"
             color = RED
-            # Nhấp nháy E-STOP khi mất kết nối
-            if not hasattr(self, '_estop_blink') or self._estop_blink:
-                self._estop_button_color = RED
-                self._estop_blink = not self._estop_blink
+            # Nhấp nháy nút STOP khi mất kết nối
+            if not hasattr(self, '_stop_blink') or self._stop_blink:
+                self._stop_button_color = RED
+                self._stop_blink = not self._stop_blink
             else:
-                self._estop_button_color = BG
-                self._estop_blink = not self._estop_blink
+                self._stop_button_color = BG
+                self._stop_blink = not self._stop_blink
         self.status_var.set(status)
         # Chữ cảnh báo dùng cam đậm để đủ tương phản trên nền trắng.
         self.status_label.configure(fg=WARN if color == YELLOW else color)
@@ -3746,6 +3768,12 @@ class RobotGUI(object):
         elif not fresh:
             self._set_banner(
                 "CHỜ TELEMETRY — kiểm tra nguồn STM32/ESP hoặc cáp UART"
+            )
+        elif snapshot.get("fault_code", 0):
+            mask = snapshot.get("fault_mask", 0)
+            self._set_banner(
+                "FAULT ENCODER — code=%d mask=0x%02X. Kiểm tra dây rồi RESET FAULT."
+                % (snapshot["fault_code"], mask)
             )
         else:
             self._set_banner(None)

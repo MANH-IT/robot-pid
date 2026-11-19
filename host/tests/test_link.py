@@ -39,6 +39,43 @@ def test_stop_has_priority_and_commit_clears_it():
     assert line == "P,2,0.100000,0.200000,0.300000\n"
 
 
+def test_reset_fault_sends_stop_before_frst():
+    link = make_link()
+    link.set_pid(1, 0.1, 0.2, 0.3)
+    link.reset_fault()
+
+    kind, line = link._peek_command()
+    assert (kind, line) == ("stop", "STOP\n")
+    link._commit_command(kind, expected_line=line)
+
+    kind, line = link._peek_command()
+    assert (kind, line) == ("reset_fault", "FRST\n")
+    link._commit_command(kind, expected_line=line)
+
+    kind, line = link._peek_command()
+    assert kind == "line"
+
+
+def test_incoming_fault_lines_update_snapshot():
+    link = make_link()
+    assert link._handle_incoming_line("F,1,5\n") is True
+    snapshot = link.snapshot()
+    assert snapshot["fault_code"] == 1
+    assert snapshot["fault_mask"] == 5
+
+    assert link._handle_incoming_line("F,0,0\n") is True
+    snapshot = link.snapshot()
+    assert snapshot["fault_code"] == 0
+    assert snapshot["reset_ok"] is True
+
+    assert link._handle_incoming_line("FRST,ERR,UNSAFE\n") is True
+    snapshot = link.snapshot()
+    assert snapshot["reset_ok"] is False
+    assert snapshot["reset_error"] == "UNSAFE"
+
+    assert link._handle_incoming_line("T,1,0,0,0,0,0,0,0,0\n") is False
+
+
 def test_ping_has_priority_over_tuning_lines():
     link = make_link()
     link.set_deadzone(1, 0.05)

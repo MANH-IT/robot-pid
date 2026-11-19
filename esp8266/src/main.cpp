@@ -60,7 +60,7 @@ static char log_queue[LOG_QUEUE_LINES][LOG_LINE_MAX];
 static uint8_t log_head;
 static uint8_t log_count;
 
-/* Bộ đệm lọc dòng UART -> TCP: chỉ chuyển tiếp dòng bắt đầu bằng 'T' hoặc 'V' */
+/* Bộ đệm lọc dòng UART -> TCP: chuyển tiếp dòng bắt đầu bằng 'T', 'V' hoặc 'F' */
 static char uart_line[256];
 static size_t uart_line_len;
 static uint8_t uart_line_overflow;
@@ -231,7 +231,8 @@ void loop() {
             if (c == '\n') {
                 uint8_t forward = 0u;
                 if (uart_line_len > 0u &&
-                    (uart_line[0] == 'T' || uart_line[0] == 'V')) {
+                    (uart_line[0] == 'T' || uart_line[0] == 'V' ||
+                     uart_line[0] == 'F')) {
                     forward = 1u;
                 }
                 if (forward && client && client.connected()) {

@@ -1,0 +1,56 @@
+#include <stdio.h>
+
+#include "motor.h"
+#include "robot_config.h"
+#include "stm32f1xx_hal.h"
+
+TIM_HandleTypeDef htim1;
+TIM_HandleTypeDef htim3;
+
+#define CHECK(condition) do { \
+    if (!(condition)) { \
+        printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #condition); \
+        return 1; \
+    } \
+} while (0)
+
+int main(void)
+{
+    uint32_t i;
+
+    htim1.Instance = TIM1;
+    htim3.Instance = TIM3;
+    harness_reset();
+    motor_init();
+    CHECK(harness_moe_count > 0u);
+    CHECK(harness_compare_count == 8u);
+    for (i = 0u; i < harness_compare_count; i++) {
+        CHECK(harness_compare_value(i) == 0u);
+    }
+
+    harness_reset();
+    harness_tick_ms = 10u;
+    motor_set(0u, 0.5f);
+    CHECK(harness_compare_count == 2u);
+    CHECK(harness_compare_channel(0u) == TIM_CHANNEL_1);
+    CHECK(harness_compare_channel(1u) == TIM_CHANNEL_1);
+    CHECK(harness_compare_value(0u) > 0u);
+    CHECK(harness_compare_value(1u) == 0u);
+
+    harness_reset();
+    motor_stop_all();
+    CHECK(harness_compare_count == 8u);
+    for (i = 0u; i < harness_compare_count; i++) {
+        CHECK(harness_compare_value(i) == 0u);
+    }
+
+    harness_reset();
+    motor_brake_all();
+    CHECK(harness_compare_count == 8u);
+    for (i = 0u; i < harness_compare_count; i++) {
+        CHECK(harness_compare_value(i) == PWM_TIM_ARR);
+    }
+
+    printf("MOTOR_HARNESS_OK\n");
+    return 0;
+}

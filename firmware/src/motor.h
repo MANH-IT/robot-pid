@@ -4,8 +4,9 @@
 #include <stdint.h>
 
 /* ============================================================
- * MOTOR.H – API ĐIỀU KHIỂN MOTOR (RPWM/LPWM BTS7960)
- * - RPWM: TIM1 CH1–CH4 · LPWM: TIM3 CH1–CH4
+ * MOTOR.H – ĐIỀU KHIỂN 4 BTS7960 (RPWM/LPWM)
+ * M1 FL: PA8/PA6, M2 FR: PA9/PA7,
+ * M3 RL: PA10/PB0, M4 RR: PA11/PB1.
  * ============================================================ */
 
 void motor_init(void);

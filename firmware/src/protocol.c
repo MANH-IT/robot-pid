@@ -22,6 +22,8 @@ static char tx_buffer[TX_BUFFER_SIZE];
 
 static uint32_t last_rx_ms;
 static uint8_t has_rx;
+static uint8_t last_fault_code;
+static uint8_t last_fault_mask;
 
 static void mark_alive(void)
 {
@@ -110,7 +112,7 @@ static void send_text(const char *text)
 }
 
 /* Xử lý một dòng lệnh từ host:
- * - STOP: dừng motor
+ * - STOP: dừng điều khiển (duty PWM 4 bánh = 0)
  * - PING: trả PONG
  * - P: chỉnh PID
  * - D: chỉnh dead-zone
@@ -126,6 +128,21 @@ static void handle_line(char *line)
     if (strncmp(line, "STOP", 4) == 0 && line[4] == '\0') {
         control_stop();
         mark_alive();
+        return;
+    }
+
+    if (strncmp(line, "FRST", 4) == 0 && line[4] == '\0') {
+        if (control_get_fault_code() == FAULT_NONE) {
+            send_text("FRST,ERR,NOFAULT\n");
+            return;
+        }
+        if (!control_fault_reset_is_safe()) {
+            send_text("FRST,ERR,UNSAFE\n");
+            return;
+        }
+        control_reset_fault();
+        mark_alive();
+        protocol_process_fault_event();
         return;
     }
 
@@ -211,6 +228,8 @@ void protocol_init(void)
     line_overflow = 0u;
     last_rx_ms = HAL_GetTick();
     has_rx = 0u;
+    last_fault_code = control_get_fault_code();
+    last_fault_mask = control_get_fault_wheel_mask();
 }
 
 /* Nhận byte từ UART ISR:
@@ -281,6 +300,26 @@ static long rpm_x10(float rpm)
         return (long)(rpm * 10.0f + 0.5f);
     }
     return (long)(rpm * 10.0f - 0.5f);
+}
+
+void protocol_process_fault_event(void)
+{
+    uint8_t code = control_get_fault_code();
+    uint8_t mask = control_get_fault_wheel_mask();
+    char event[24];
+    int length;
+
+    if (code == last_fault_code && mask == last_fault_mask) {
+        return;
+    }
+
+    length = snprintf(event, sizeof(event), "F,%u,%u\n",
+                      (unsigned int)code, (unsigned int)mask);
+    if (length > 0 && length < (int)sizeof(event)) {
+        send_text(event);
+    }
+    last_fault_code = code;
+    last_fault_mask = mask;
 }
 
 /* Gửi telemetry về host:

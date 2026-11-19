@@ -15,6 +15,7 @@ void protocol_process(void);
 uint8_t protocol_is_alive(uint32_t now_ms);
 uint32_t protocol_last_rx_ms(void);
 void protocol_send_telemetry(uint32_t now_ms);
+void protocol_process_fault_event(void);
 void protocol_tx_complete(void);
 
 #endif

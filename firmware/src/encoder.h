@@ -1,44 +1,55 @@
 #ifndef ENCODER_H
 #define ENCODER_H
 
-#include "stm32f1xx_hal.h"
 #include <stdint.h>
 
+#include "board.h"
+#include "stm32f1xx_hal.h"
+
 /* ============================================================
- * ENCODER.H – API CHO 4 ENCODER JGB37-520
- * - Encoder 1 & 3: TIM2/TIM4 encoder mode (phần cứng, x4)
- * - Encoder 2 & 4: EXTI10/EXTI8 + software quadrature decode (x2)
+ * ENCODER.H – API THỐNG NHẤT CHO 4 ENCODER JGB37-520
+ * - M1/M3: TIM2/TIM4 encoder mode (x4).
+ * - M2/M4: EXTI trên CẢ HAI kênh A/B + giải mã quadrature (x4).
+ * - encoder_sample_all() được gọi một lần mỗi chu kỳ PID.
  * ============================================================ */
 
-typedef enum {
-    ENCODER_1 = 0,
-    ENCODER_2 = 1,
-    ENCODER_3 = 2,
-    ENCODER_4 = 3
-} EncoderId;
+typedef MotorId EncoderId;
+#define ENCODER_1 MOTOR_M1
+#define ENCODER_2 MOTOR_M2
+#define ENCODER_3 MOTOR_M3
+#define ENCODER_4 MOTOR_M4
 
 typedef struct {
-    EncoderId id;
-    TIM_HandleTypeDef *timer;   /* NULL nếu dùng software (ENC4) */
+    MotorId id;
+    TIM_HandleTypeDef *timer;   /* NULL = giải mã bằng EXTI */
     GPIO_TypeDef *port_a;
     uint16_t pin_a;
     GPIO_TypeDef *port_b;
     uint16_t pin_b;
     uint8_t invert;
-    volatile int32_t sw_count;
+    float cpr;
+    volatile int32_t count;
     volatile uint8_t prev_state;
     int32_t last_count;
+    volatile int32_t last_delta;
+    volatile float rpm;
+    uint8_t seen_levels;        /* bit0 A=0, bit1 A=1, bit2 B=0, bit3 B=1 */
+    uint8_t transition_seen;    /* có cạnh hợp lệ trong cửa sổ hiện tại */
+    uint8_t signal_fault;       /* có xung nhưng không đủ 4 mức A/B */
+    uint32_t signal_window_ms;
 } Encoder;
 
-void encoder_init(Encoder *enc, EncoderId id,
-                  TIM_HandleTypeDef *timer,
+void encoder_init(Encoder *enc, MotorId id, TIM_HandleTypeDef *timer,
                   GPIO_TypeDef *port_a, uint16_t pin_a,
                   GPIO_TypeDef *port_b, uint16_t pin_b,
-                  uint8_t invert);
-
-int32_t encoder_take_delta(Encoder *enc);
-float encoder_get_rpm(Encoder *enc, int32_t delta, float cpr, float dt_sec);
-void encoder_handle_edge(Encoder *enc);
-void encoder_reset(Encoder *enc);
+                  float cpr, uint8_t invert);
+void encoder_handle_edge(MotorId id);
+void encoder_sample_all(float dt_sec);
+int32_t encoder_get_count(MotorId id);
+int32_t encoder_get_delta(MotorId id);
+float encoder_get_rpm(MotorId id);
+uint8_t encoder_get_signal_fault(MotorId id);
+void encoder_clear_signal_fault(MotorId id);
+void encoder_reset(MotorId id);
 
 #endif /* ENCODER_H */
