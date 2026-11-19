@@ -3,6 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS = ROOT / "host" / "tests" / "firmware_harness"
+OLD_PROTOCOL_REF = "418e80f"
 INCLUDES = [
     "-I" + str(HARNESS),
     "-I" + str(ROOT / "firmware" / "src"),
@@ -49,7 +50,7 @@ def test_protocol_logic_harness(tmp_path):
 def test_old_firmware_ignores_frst_and_f_events(tmp_path):
     old_source = tmp_path / "old_protocol.c"
     shown = subprocess.run(
-        ["git", "show", "HEAD:firmware/src/protocol.c"],
+        ["git", "show", OLD_PROTOCOL_REF + ":firmware/src/protocol.c"],
         cwd=ROOT,
         capture_output=True,
         text=True,
