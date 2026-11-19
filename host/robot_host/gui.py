@@ -97,6 +97,7 @@ class RobotGUI(object):
         self._chart_cursor_x = None
         self._stop_blink = True
         self._stop_button_color = GREEN
+        self._stop_buttons = []
         self._pulse_active = False
         self._pulse_after_id = None
         self._pulse_plan = []
@@ -118,7 +119,7 @@ class RobotGUI(object):
         self._last_fresh = False
         self._toast_after = None
         self._trajectory = TrajectoryHistory()
-        self._map_view = MapViewport()
+        self._map_view = MapViewport(rotation_deg=90.0 if self.simulated else 0.0)
         self._map_canvas = None
         self._map_drawn_count = 0
         self._map_fit_pending = False
@@ -419,7 +420,7 @@ class RobotGUI(object):
             width=12,
             pady=11,
         ).pack(side="right", padx=(0, 8))
-        self._button(
+        stop_button = self._button(
             inner,
             "STOP",
             self._software_stop,
@@ -427,7 +428,9 @@ class RobotGUI(object):
             size=12,
             width=12,
             pady=11,
-        ).pack(side="right")
+        )
+        stop_button.pack(side="right")
+        self._stop_buttons.append(stop_button)
         self.theme_button = self._button(
             inner,
             self._theme_button_text(),
@@ -1397,6 +1400,8 @@ class RobotGUI(object):
                     pady=2,
                 )
             button.grid(row=row, column=column, padx=3, pady=3)
+            if name == "stop":
+                self._stop_buttons.append(button)
 
         turns = tk.Frame(body, bg=CARD)
         turns.pack(side="left", fill="x", expand=True)
@@ -1928,7 +1933,8 @@ class RobotGUI(object):
         """Bind phím tắt (W/A/S/D/Q/E/Space).
 
         bind_all để phím luôn hoạt động dù focus ở widget con (nút, slider,
-        log, Spinbox...). Các ô nhập đều là số nên W/A/S/D/Q/E không xung đột."""
+        log, Spinbox...), riêng Entry/Text được bỏ qua để không điều khiển robot
+        khi đang gõ."""
         self.root.bind_all("<KeyPress>", self._on_key_press)
         self.root.bind_all("<KeyRelease>", self._on_key_release)
         self.root.bind("<FocusOut>", self._on_focus_out)
@@ -1955,8 +1961,17 @@ class RobotGUI(object):
             direction = DIRECTION_KEYS.get(event.char.lower())
         return direction
 
+    @staticmethod
+    def _is_text_input_event(event):
+        widget = getattr(event, "widget", None)
+        if widget is None or not hasattr(widget, "winfo_class"):
+            return False
+        return widget.winfo_class() in ("Entry", "TEntry", "Text")
+
     def _on_key_press(self, event):
         """Xử lý phím nhấn: space = STOP phần mềm, W/A/S/D/Q/E = chuyển động"""
+        if RobotGUI._is_text_input_event(event):
+            return
         if event.keysym.lower() == "space":
             self._software_stop()
             return
@@ -1968,6 +1983,8 @@ class RobotGUI(object):
 
     def _on_key_release(self, event):
         """Xử lý phím thả: cập nhật directions"""
+        if RobotGUI._is_text_input_event(event):
+            return
         direction = self._direction_for(event)
         if direction:
             self.directions.discard(direction)
@@ -3276,8 +3293,16 @@ class RobotGUI(object):
         step = self._map_grid_step(view.pixels_per_m)
         if step <= 0.0:
             return
-        min_x, max_y = view.screen_to_world(0, 0)
-        max_x, min_y = view.screen_to_world(view.width, view.height)
+        corners = [
+            view.screen_to_world(0, 0),
+            view.screen_to_world(view.width, 0),
+            view.screen_to_world(view.width, view.height),
+            view.screen_to_world(0, view.height),
+        ]
+        min_x = min(point[0] for point in corners)
+        max_x = max(point[0] for point in corners)
+        min_y = min(point[1] for point in corners)
+        max_y = max(point[1] for point in corners)
         start_x = math.ceil(min_x / step) * step
         start_y = math.ceil(min_y / step) * step
         count_x = int((max_x - start_x) / step) + 1
@@ -3286,17 +3311,19 @@ class RobotGUI(object):
             return
         for index in range(count_x):
             value = start_x + index * step
-            screen_x, _ = view.world_to_screen(value, 0.0)
+            first = view.world_to_screen(value, min_y - step)
+            second = view.world_to_screen(value, max_y + step)
+            label = first if first[1] > second[1] else second
             is_axis = abs(value) < step * 0.01
             canvas.create_line(
-                screen_x, 0, screen_x, view.height,
+                first[0], first[1], second[0], second[1],
                 fill=MUTED if is_axis else TROUGH,
                 width=1,
                 tags=("grid",),
             )
             canvas.create_text(
-                screen_x + 2,
-                view.height - 5,
+                label[0] + 2,
+                label[1] - 3,
                 text=self._map_tick_text(value),
                 fill=DIM,
                 font=(self.font_family, 7),
@@ -3305,17 +3332,19 @@ class RobotGUI(object):
             )
         for index in range(count_y):
             value = start_y + index * step
-            _, screen_y = view.world_to_screen(0.0, value)
+            first = view.world_to_screen(min_x - step, value)
+            second = view.world_to_screen(max_x + step, value)
+            label = first if first[0] < second[0] else second
             is_axis = abs(value) < step * 0.01
             canvas.create_line(
-                0, screen_y, view.width, screen_y,
+                first[0], first[1], second[0], second[1],
                 fill=MUTED if is_axis else TROUGH,
                 width=1,
                 tags=("grid",),
             )
             canvas.create_text(
-                5,
-                screen_y - 1,
+                label[0] + 5,
+                label[1] - 1,
                 text=self._map_tick_text(value),
                 fill=DIM,
                 font=(self.font_family, 7),
@@ -3399,8 +3428,12 @@ class RobotGUI(object):
         scale = view.pixels_per_m
         center_x, center_y = view.world_to_screen(point.x, point.y)
         display_theta = point.theta + math.radians(MAP_HEADING_OFFSET_DEG)
-        forward_x, forward_y = math.cos(display_theta), -math.sin(display_theta)
-        left_x, left_y = -math.sin(display_theta), -math.cos(display_theta)
+        forward_x, forward_y = view.rotate_delta(
+            math.cos(display_theta), math.sin(display_theta)
+        )
+        left_x, left_y = view.rotate_delta(
+            -math.sin(display_theta), math.cos(display_theta)
+        )
 
         body_length = max(20.0, (self.config.wheelbase_m + 0.10) * scale)
         body_width = max(14.0, (self.config.track_width_m + 0.08) * scale)
@@ -3461,8 +3494,9 @@ class RobotGUI(object):
         speed = math.hypot(point.vx, point.vy)
         if speed > 0.01:
             world_vx, world_vy = body_to_world_velocity(point.vx, point.vy, point.theta)
-            delta_x = world_vx * scale
-            delta_y = -world_vy * scale
+            screen_vx, screen_vy = view.rotate_delta(world_vx, world_vy)
+            delta_x = screen_vx * scale
+            delta_y = screen_vy * scale
             raw_length = math.hypot(delta_x, delta_y)
             if raw_length > 1e-9:
                 length = min(100.0, max(12.0, raw_length))
@@ -3686,8 +3720,18 @@ class RobotGUI(object):
         if not self._map_show_grid:
             return
         step = self._map_grid_step(view.pixels_per_m)
-        min_x, max_y = view.screen_to_world(0, 0)
-        max_x, min_y = view.screen_to_world(width, height)
+        if step <= 0.0:
+            return
+        corners = [
+            view.screen_to_world(0, 0),
+            view.screen_to_world(width, 0),
+            view.screen_to_world(width, height),
+            view.screen_to_world(0, height),
+        ]
+        min_x = min(point[0] for point in corners)
+        max_x = max(point[0] for point in corners)
+        min_y = min(point[1] for point in corners)
+        max_y = max(point[1] for point in corners)
         start_x = math.ceil(min_x / step) * step
         start_y = math.ceil(min_y / step) * step
         count_x = int((max_x - start_x) / step) + 1
@@ -3696,16 +3740,20 @@ class RobotGUI(object):
             return
         for index in range(count_x):
             value = start_x + index * step
-            screen_x, _ = view.world_to_screen(value, 0.0)
+            first = view.world_to_screen(value, min_y - step)
+            second = view.world_to_screen(value, max_y + step)
+            label = first if first[1] > second[1] else second
             color = MUTED if abs(value) < step * 0.01 else TROUGH
-            draw.line((screen_x, 0, screen_x, height), fill=color, width=1)
-            draw.text((screen_x + 2, height - 16), self._map_tick_text(value), fill=DIM)
+            draw.line((first[0], first[1], second[0], second[1]), fill=color, width=1)
+            draw.text((label[0] + 2, label[1] - 16), self._map_tick_text(value), fill=DIM)
         for index in range(count_y):
             value = start_y + index * step
-            _, screen_y = view.world_to_screen(0.0, value)
+            first = view.world_to_screen(min_x - step, value)
+            second = view.world_to_screen(max_x + step, value)
+            label = first if first[0] < second[0] else second
             color = MUTED if abs(value) < step * 0.01 else TROUGH
-            draw.line((0, screen_y, width, screen_y), fill=color, width=1)
-            draw.text((5, screen_y - 12), self._map_tick_text(value), fill=DIM)
+            draw.line((first[0], first[1], second[0], second[1]), fill=color, width=1)
+            draw.text((label[0] + 5, label[1] - 12), self._map_tick_text(value), fill=DIM)
 
     @staticmethod
     def _map_pil_arrow_head(draw, start, end, color, size):
@@ -3754,6 +3802,8 @@ class RobotGUI(object):
             else:
                 self._stop_button_color = BG
                 self._stop_blink = not self._stop_blink
+        for button in self._stop_buttons:
+            button.configure(bg=self._stop_button_color)
         self.status_var.set(status)
         # Chữ cảnh báo dùng cam đậm để đủ tương phản trên nền trắng.
         self.status_label.configure(fg=WARN if color == YELLOW else color)

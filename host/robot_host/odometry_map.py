@@ -209,12 +209,16 @@ class MapViewport(object):
     MAX_SCALE = 2000.0
 
     def __init__(self, width=1, height=1, center_x=0.0, center_y=0.0,
-                 pixels_per_m=100.0):
+                 pixels_per_m=100.0, rotation_deg=0.0):
         self.width = max(1, int(width))
         self.height = max(1, int(height))
         self.center_x = float(center_x)
         self.center_y = float(center_y)
         self.pixels_per_m = float(pixels_per_m)
+        self.rotation_deg = float(rotation_deg)
+        radians = math.radians(self.rotation_deg)
+        self._cos_rotation = math.cos(radians)
+        self._sin_rotation = math.sin(radians)
 
     def copy(self):
         return MapViewport(
@@ -223,22 +227,37 @@ class MapViewport(object):
             self.center_x,
             self.center_y,
             self.pixels_per_m,
+            self.rotation_deg,
         )
 
     def set_size(self, width, height):
         self.width = max(1, int(width))
         self.height = max(1, int(height))
 
-    def world_to_screen(self, x, y):
+    def rotate_delta(self, dx, dy):
+        dx = float(dx)
+        dy = float(dy)
         return (
-            self.width / 2.0 + (float(x) - self.center_x) * self.pixels_per_m,
-            self.height / 2.0 - (float(y) - self.center_y) * self.pixels_per_m,
+            self._cos_rotation * dx + self._sin_rotation * dy,
+            self._sin_rotation * dx - self._cos_rotation * dy,
+        )
+
+    def world_to_screen(self, x, y):
+        rotated_x, rotated_y = self.rotate_delta(
+            float(x) - self.center_x, float(y) - self.center_y
+        )
+        return (
+            self.width / 2.0 + rotated_x * self.pixels_per_m,
+            self.height / 2.0 + rotated_y * self.pixels_per_m,
         )
 
     def screen_to_world(self, x, y):
+        world_dx, world_dy = self.rotate_delta(
+            float(x) - self.width / 2.0, float(y) - self.height / 2.0
+        )
         return (
-            self.center_x + (float(x) - self.width / 2.0) / self.pixels_per_m,
-            self.center_y - (float(y) - self.height / 2.0) / self.pixels_per_m,
+            self.center_x + world_dx / self.pixels_per_m,
+            self.center_y + world_dy / self.pixels_per_m,
         )
 
     def zoom(self, factor, anchor=None):
@@ -247,15 +266,17 @@ class MapViewport(object):
             return
         if anchor is None:
             anchor = (self.width / 2.0, self.height / 2.0)
-        world_x, world_y = self.screen_to_world(anchor[0], anchor[1])
+        before = self.screen_to_world(anchor[0], anchor[1])
         scale = self.pixels_per_m * factor
         self.pixels_per_m = min(self.MAX_SCALE, max(self.MIN_SCALE, scale))
-        self.center_x = world_x - (anchor[0] - self.width / 2.0) / self.pixels_per_m
-        self.center_y = world_y + (anchor[1] - self.height / 2.0) / self.pixels_per_m
+        after = self.screen_to_world(anchor[0], anchor[1])
+        self.center_x += before[0] - after[0]
+        self.center_y += before[1] - after[1]
 
     def pan_pixels(self, dx, dy):
-        self.center_x -= float(dx) / self.pixels_per_m
-        self.center_y += float(dy) / self.pixels_per_m
+        world_dx, world_dy = self.rotate_delta(dx, dy)
+        self.center_x -= world_dx / self.pixels_per_m
+        self.center_y -= world_dy / self.pixels_per_m
 
     def center_on(self, x, y):
         self.center_x = float(x)
@@ -276,8 +297,14 @@ class MapViewport(object):
         self.center_x = (min_x + max_x) / 2.0
         self.center_y = (min_y + max_y) / 2.0
 
-        span_x = max_x - min_x
-        span_y = max_y - min_y
+        rotated = [
+            self.rotate_delta(point.x - self.center_x, point.y - self.center_y)
+            for point in points
+        ]
+        rotated_x = [item[0] for item in rotated]
+        rotated_y = [item[1] for item in rotated]
+        span_x = max(rotated_x) - min(rotated_x)
+        span_y = max(rotated_y) - min(rotated_y)
         available_w = max(self.width - 2.0 * padding, 10.0)
         available_h = max(self.height - 2.0 * padding, 10.0)
         if span_x <= 1e-9 and span_y <= 1e-9:

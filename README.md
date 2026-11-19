@@ -144,14 +144,16 @@ pio run
 pio run -t upload
 ```
 
-Dùng ST-Link (mặc định). Nếu ST-Link báo `init mode failed`, nạp qua bootloader USART1:
+Dùng ST-Link (mặc định). Nếu ST-Link báo `init mode failed`, nạp qua ROM UART Bootloader:
 
 ```bash
-pio run -e bluepill_serial -t upload
+pio run -e bluepill_uart -t upload
 ```
 
-BOOT0=1, BOOT1=0; USB-TTL 3,3 V TX→PA10, RX→PA9, GND chung; sửa `upload_port`
-(COMx) trong `platformio.ini`. Xong gạt BOOT0=0 và reset.
+CH340 đang dùng `COM8`, 115200 baud, `upload_protocol = serial` (`stm32flash`).
+STM32F103C8T6 chỉ hỗ trợ USART1 ở ROM Bootloader (AN2606), không hỗ trợ USART2:
+USB-TTL 3,3 V TX→PA10, RX→PA9, GND chung; BOOT0=1, BOOT1/PB2=0, nhấn RESET.
+Xong gạt BOOT0=0 rồi reset. Env `bluepill_serial` (COM7) vẫn giữ nguyên.
 Nếu đã nối ST-Link `RST → R`, có thể thử `pio run -e bluepill_stlink_reset -t upload`
 (connect-under-reset) trước khi chuyển sang USB-TTL.
 **Ngắt 12 V động cơ và rút RPWM2/RPWM3** vì PA9/PA10 dùng chung với PWM 2 bánh.

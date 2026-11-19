@@ -51,6 +51,20 @@ int main(void)
         CHECK(harness_compare_value(i) == PWM_TIM_ARR);
     }
 
+    harness_reset();
+    harness_tick_ms = 10u;
+    motor_set(0u, 0.5f);
+    CHECK(harness_compare_count == 2u);
+    harness_tick_ms = 20u;
+    motor_set(0u, -1.0f);
+    CHECK(harness_compare_count == 4u);
+    CHECK(harness_compare_value(3u) == 0u);
+    harness_tick_ms = 30u;
+    motor_set(0u, -1.0f);
+    CHECK(harness_compare_count == 6u);
+    CHECK(harness_compare_channel(5u) == TIM_CHANNEL_1);
+    CHECK(harness_compare_value(5u) == 640u);
+
     printf("MOTOR_HARNESS_OK\n");
     return 0;
 }

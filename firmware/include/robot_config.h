@@ -29,6 +29,7 @@
 #define ROBOT_CONTROL_PERIOD_MS     10u
 #define ROBOT_TELEMETRY_PERIOD_MS   20u
 #define ROBOT_UART_TIMEOUT_MS       500u
+#define FAULT_RESEND_MS             1000u
 
 /* Hình học robot (đo thực tế trước khi chạy PID): */
 #define WHEEL_RADIUS_M      0.04f

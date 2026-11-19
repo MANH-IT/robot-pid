@@ -34,7 +34,7 @@ typedef struct {
     volatile int32_t last_delta;
     volatile float rpm;
     uint8_t seen_levels;        /* bit0 A=0, bit1 A=1, bit2 B=0, bit3 B=1 */
-    uint8_t transition_seen;    /* có cạnh hợp lệ trong cửa sổ hiện tại */
+    volatile uint8_t transition_seen; /* có cạnh hợp lệ trong cửa sổ hiện tại */
     uint8_t signal_fault;       /* có xung nhưng không đủ 4 mức A/B */
     uint32_t signal_window_ms;
 } Encoder;

@@ -8,7 +8,9 @@ from robot_host.tcp_link import TcpLink
 
 
 def make_link():
-    return RobotLink(RobotConfig())
+    link = RobotLink(RobotConfig())
+    link._update_telemetry(Telemetry(1, [0, 0, 0, 0], [0, 0, 0, 0]))
+    return link
 
 
 def test_default_command_is_zero_velocity():
@@ -120,10 +122,32 @@ def test_command_rate_default_is_50_hz():
 
 
 def test_telemetry_freshness():
-    link = make_link()
+    link = RobotLink(RobotConfig())
     assert link.telemetry_fresh() is False
     link._update_telemetry(Telemetry(1, [0, 0, 0, 0], [0, 0, 0, 0]))
     assert link.telemetry_fresh() is True
+
+
+def test_no_motion_command_is_queued_while_telemetry_is_stale():
+    link = RobotLink(RobotConfig())
+    link.set_velocity(1.0, 0.0, 0.0)
+    assert link.telemetry_fresh() is False
+    assert link._peek_command() == ("stop", "STOP\n")
+
+    link._update_telemetry(Telemetry(1, [0, 0, 0, 0], [0, 0, 0, 0]))
+    assert link._peek_command() == (
+        "periodic",
+        format_rpm(inverse_kinematics(1.0, 0.0, 0.0, link.config)),
+    )
+
+
+def test_stale_telemetry_blocks_tuning_lines_until_telemetry_returns():
+    link = RobotLink(RobotConfig())
+    link.set_pid(1, 0.1, 0.2, 0.3)
+    assert link._peek_command() == ("stop", "STOP\n")
+
+    link._update_telemetry(Telemetry(2, [0, 0, 0, 0], [0, 0, 0, 0]))
+    assert link._peek_command() == ("line", "P,1,0.100000,0.200000,0.300000\n")
 
 
 def test_parse_discovery_response():

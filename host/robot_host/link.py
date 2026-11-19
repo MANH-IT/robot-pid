@@ -142,6 +142,10 @@ class RobotLink(object):
         Writer gọi _commit_command(kind) sau khi gửi thành công;
         lệnh stop/ping được ưu tiên hơn các dòng tuning đang xếp hàng."""
         with self._lock:
+            if self._telemetry is None or (
+                time.monotonic() - self._telemetry_monotonic
+            ) > self.config.telemetry_timeout_s:
+                return "stop", format_stop()
             if self._pending_stop:
                 return "stop", format_stop()
             if self._pending_reset_fault:

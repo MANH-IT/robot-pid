@@ -24,11 +24,26 @@ static uint32_t last_rx_ms;
 static uint8_t has_rx;
 static uint8_t last_fault_code;
 static uint8_t last_fault_mask;
+static uint32_t last_fault_send_ms;
 
 static void mark_alive(void)
 {
     last_rx_ms = HAL_GetTick();
     has_rx = 1u;
+}
+
+static int wheel_index_from_value(float value)
+{
+    int index;
+
+    if (value < 1.0f || value > 4.0f) {
+        return -1;
+    }
+    index = (int)value;
+    if ((float)index != value) {
+        return -1;
+    }
+    return index - 1;
 }
 
 /* Parser số thực từ chuỗi text:
@@ -155,9 +170,9 @@ static void handle_line(char *line)
     if ((line[0] == 'P' || line[0] == 'p') && line[1] == ',') {
         count = parse_floats(line + 2, values, 4);
         if (count == 4 && values_are_sane(values, 4)) {
-            int index = (int)values[0];
-            if (index >= 1 && index <= 4) {
-                control_set_pid((uint8_t)(index - 1), values[1], values[2], values[3]);
+            int index = wheel_index_from_value(values[0]);
+            if (index >= 0) {
+                control_set_pid((uint8_t)index, values[1], values[2], values[3]);
                 mark_alive();
             }
         }
@@ -167,9 +182,9 @@ static void handle_line(char *line)
     if ((line[0] == 'D' || line[0] == 'd') && line[1] == ',') {
         count = parse_floats(line + 2, values, 2);
         if (count == 2 && values_are_sane(values, 2)) {
-            int index = (int)values[0];
-            if (index >= 1 && index <= 4) {
-                control_set_deadzone((uint8_t)(index - 1), values[1]);
+            int index = wheel_index_from_value(values[0]);
+            if (index >= 0) {
+                control_set_deadzone((uint8_t)index, values[1]);
                 mark_alive();
             }
         }
@@ -179,9 +194,9 @@ static void handle_line(char *line)
     if ((line[0] == 'M' || line[0] == 'm') && line[1] == ',') {
         count = parse_floats(line + 2, values, 2);
         if (count == 2 && values_are_sane(values, 2)) {
-            int index = (int)values[0];
-            if (index >= 1 && index <= 4) {
-                control_set_manual((uint8_t)(index - 1), values[1]);
+            int index = wheel_index_from_value(values[0]);
+            if (index >= 0) {
+                control_set_manual((uint8_t)index, values[1]);
                 mark_alive();
             }
         }
@@ -230,6 +245,7 @@ void protocol_init(void)
     has_rx = 0u;
     last_fault_code = control_get_fault_code();
     last_fault_mask = control_get_fault_wheel_mask();
+    last_fault_send_ms = last_rx_ms;
 }
 
 /* Nhận byte từ UART ISR:
@@ -310,7 +326,10 @@ void protocol_process_fault_event(void)
     int length;
 
     if (code == last_fault_code && mask == last_fault_mask) {
-        return;
+        if (code == FAULT_NONE ||
+            (uint32_t)(HAL_GetTick() - last_fault_send_ms) < FAULT_RESEND_MS) {
+            return;
+        }
     }
 
     length = snprintf(event, sizeof(event), "F,%u,%u\n",
@@ -320,6 +339,7 @@ void protocol_process_fault_event(void)
     }
     last_fault_code = code;
     last_fault_mask = mask;
+    last_fault_send_ms = HAL_GetTick();
 }
 
 /* Gửi telemetry về host:

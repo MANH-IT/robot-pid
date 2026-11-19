@@ -261,9 +261,11 @@ Dòng qua cầu chia ≈ 5 / 30 kΩ ≈ 0,167 mA
 
 Dùng CP2102/CH340 ở mức logic 3,3 V. Không nối 5 V TTL vào PA2/PA3.
 
-Khi nạp qua bootloader USART1 (`pio run -e bluepill_serial -t upload`), cần
-BOOT0=1, BOOT1=0 và TX→PA10, RX→PA9. **PA9/PA10 dùng chung với RPWM2/RPWM3**,
-nên phải ngắt 12 V động cơ và rút dây RPWM2/RPWM3 khỏi driver trước khi nạp.
+Khi nạp qua ROM Bootloader (`pio run -e bluepill_uart -t upload`, CH340 `COM8`),
+cần BOOT0=1, BOOT1/PB2=0 và TX→PA10, RX→PA9. AN2606 chỉ hỗ trợ USART1 cho
+STM32F10xxx, không hỗ trợ USART2. **PA9/PA10 dùng chung với RPWM2/RPWM3**, nên
+phải ngắt 12 V động cơ và rút dây RPWM2/RPWM3 khỏi driver trước khi nạp. Env
+`bluepill_serial` (COM7) vẫn giữ nguyên để dùng dự phòng.
 
 ### 4.8 Bảng chân STM32F103C8T6
 

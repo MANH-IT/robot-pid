@@ -1,0 +1,41 @@
+import sys
+
+import pytest
+
+import main
+from robot_host.config import RobotConfig
+from robot_host.kinematics import inverse_kinematics
+
+
+def test_parse_tcp_endpoint_defaults_to_port_8080():
+    assert main.parse_tcp_endpoint("192.168.1.5") == ("192.168.1.5", 8080)
+    assert main.parse_tcp_endpoint("192.168.1.5:9000") == ("192.168.1.5", 9000)
+
+
+@pytest.mark.parametrize("value", ["host:", "host:abc", "host:0", "host:70000", ":8080"])
+def test_parse_tcp_endpoint_rejects_invalid_port(value):
+    with pytest.raises(SystemExit):
+        main.parse_tcp_endpoint(value)
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf"])
+def test_positive_float_rejects_non_positive_or_non_finite(value):
+    with pytest.raises(SystemExit):
+        main.positive_float(value)
+
+
+def test_parse_args_keeps_valid_geometry():
+    saved = sys.argv
+    sys.argv = ["main.py", "--wheel-radius", "0.05", "--max-rpm", "300"]
+    try:
+        args = main.parse_args()
+    finally:
+        sys.argv = saved
+    assert args.wheel_radius > 0.0
+    assert args.max_rpm > 0.0
+
+
+def test_inverse_kinematics_with_configured_geometry_does_not_divide_by_zero():
+    config = RobotConfig(wheel_radius_m=0.05, wheelbase_m=0.25, track_width_m=0.20)
+    rpms = inverse_kinematics(0.2, 0.0, 0.0, config)
+    assert rpms[0] > 0.0

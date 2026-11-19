@@ -43,7 +43,7 @@ class SimulatedLink(RobotLink):
             result = [0.0, 0.0, 0.0, 0.0]
             result[index] = float(manual[1]) * self.config.max_wheel_rpm
             return result
-        return inverse_kinematics(velocity[0], velocity[1], velocity[2], self.config)
+        return inverse_kinematics(-velocity[0], -velocity[1], velocity[2], self.config)
 
     def _loop(self):
         dt = 0.01

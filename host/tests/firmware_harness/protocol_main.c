@@ -14,6 +14,9 @@ static uint8_t stub_mask;
 static uint8_t stub_safe;
 static uint32_t reset_calls;
 static uint32_t stop_calls;
+static uint32_t pid_calls;
+static uint32_t deadzone_calls;
+static uint32_t manual_calls;
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -27,7 +30,7 @@ void control_set_velocity(float vx, float vy, float omega) { (void)vx; (void)vy;
 void control_set_wheel_rpm(const float rpm[MOTOR_COUNT]) { (void)rpm; }
 void control_step(float dt, uint8_t enabled) { (void)dt; (void)enabled; }
 void control_stop(void) { stop_calls++; }
-void control_set_manual(uint8_t index, float duty) { (void)index; (void)duty; }
+void control_set_manual(uint8_t index, float duty) { (void)index; (void)duty; manual_calls++; }
 void control_encoder_isr(uint8_t index) { (void)index; }
 void control_get_actual_rpm(float out[MOTOR_COUNT])
 {
@@ -40,8 +43,9 @@ void control_get_target_rpm(float out[MOTOR_COUNT])
 void control_set_pid(uint8_t index, float kp, float ki, float kd)
 {
     (void)index; (void)kp; (void)ki; (void)kd;
+    pid_calls++;
 }
-void control_set_deadzone(uint8_t index, float deadzone) { (void)index; (void)deadzone; }
+void control_set_deadzone(uint8_t index, float deadzone) { (void)index; (void)deadzone; deadzone_calls++; }
 uint8_t control_fault_reset_is_safe(void) { return stub_safe; }
 void control_reset_fault(void)
 {
@@ -140,6 +144,33 @@ int main(void)
     capture_start();
     protocol_process_fault_event();
     CHECK(strlen(capture_text()) == 0u);
+
+    harness_tick_ms += FAULT_RESEND_MS;
+    capture_start();
+    protocol_process_fault_event();
+    CHECK(strcmp(capture_text(), "F,1,15\n") == 0);
+    capture_start();
+    protocol_process_fault_event();
+    CHECK(strlen(capture_text()) == 0u);
+
+    pid_calls = 0u;
+    deadzone_calls = 0u;
+    manual_calls = 0u;
+    feed("P,1.9,0.1,0.2,0.3\n");
+    feed("D,2.5,0.05\n");
+    feed("M,3.7,0.25\n");
+    protocol_process();
+    CHECK(pid_calls == 0u);
+    CHECK(deadzone_calls == 0u);
+    CHECK(manual_calls == 0u);
+
+    feed("P,1,0.1,0.2,0.3\n");
+    feed("D,2,0.05\n");
+    feed("M,3,0.25\n");
+    protocol_process();
+    CHECK(pid_calls == 1u);
+    CHECK(deadzone_calls == 1u);
+    CHECK(manual_calls == 1u);
 
     capture_start();
     protocol_send_telemetry(1000u);

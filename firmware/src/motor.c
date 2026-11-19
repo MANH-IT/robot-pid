@@ -117,6 +117,7 @@ void motor_set(uint8_t index, float command)
         }
         state->reversing = 0u;
         state->applied = 0.0f;
+        state->last_ms = state->hold_until_ms;
     }
 
     if (state->applied != 0.0f && command * state->applied < 0.0f) {

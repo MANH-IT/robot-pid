@@ -10,6 +10,9 @@ CONTROL_H = (ROOT / "firmware/src/control.h").read_text()
 PROTOCOL = (ROOT / "firmware/src/protocol.c").read_text()
 MOTOR = (ROOT / "firmware/src/motor.c").read_text()
 ENCODER = (ROOT / "firmware/src/encoder.c").read_text()
+ENCODER_H = (ROOT / "firmware/src/encoder.h").read_text()
+FIRMWARE_PLATFORMIO = (ROOT / "firmware/platformio.ini").read_text()
+FIRMWARE_README = (ROOT / "firmware/README.md").read_text()
 LINK = (ROOT / "host/robot_host/link.py").read_text()
 TCP_LINK = (ROOT / "host/robot_host/tcp_link.py").read_text()
 SERIAL_LINK = (ROOT / "host/robot_host/serial_link.py").read_text()
@@ -247,11 +250,68 @@ def test_esp_forwards_f_lines_without_double_newline():
     assert "uart_line[0] == 'T'" in ESP
     assert "uart_line[0] == 'V'" in ESP
     assert "uart_line[0] == 'F'" in ESP
-    assert "client.write((const uint8_t *)uart_line, uart_line_len)" in ESP
+    assert "tcp_queue_frame(uart_line, uart_line_len, true)" in ESP
     assert "client.println(uart_line)" not in ESP
+
+    queue_frame = _body(
+        ESP,
+        "static void tcp_queue_frame(const char *line, size_t len, bool count_frame)",
+    )
+    assert "tcp_enqueue(line, len, count_frame)" in queue_frame
+    assert "client.println(line)" not in queue_frame
 
 
 def test_t_telemetry_format_unchanged():
     telemetry = _body(PROTOCOL, "void protocol_send_telemetry(uint32_t now_ms)")
     assert '"T,%lu,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld\\n"' in telemetry
     assert telemetry.count("%ld") == 8
+
+
+def test_transition_seen_is_volatile_for_isr_sharing():
+    assert "volatile uint8_t transition_seen;" in ENCODER_H
+
+
+def test_wheel_index_parser_rejects_fractional_values():
+    assert "static int wheel_index_from_value(float value)" in PROTOCOL
+    assert "wheel_index_from_value(values[0])" in PROTOCOL
+
+
+def test_active_fault_is_reemitted_periodically():
+    assert _has_define(CONFIG, "FAULT_RESEND_MS", "1000u")
+    event = _body(PROTOCOL, "void protocol_process_fault_event(void)")
+    assert "FAULT_RESEND_MS" in event
+    assert "last_fault_send_ms" in event
+
+
+def test_uart_upload_port_matches_documentation():
+    assert "upload_port = COM8" in FIRMWARE_PLATFORMIO
+    assert "upload_port = COM8" in FIRMWARE_README
+
+
+def test_esp_allowlist_forwards_pong():
+    assert '"PONG"' in ESP
+    assert 'memcmp(uart_line, "PONG", 4)' in ESP
+
+
+def test_esp_log_queue_drains_all_buffered_lines():
+    flush = _body(ESP, "static void tcp_flush_pending(void)")
+    assert "while (client && client.connected() && tcp_tx_count > 0u)" in flush
+
+
+def test_esp_logs_use_same_writer_as_telemetry():
+    log = _body(ESP, "static void logf(const char *fmt, ...)")
+    assert "tcp_queue_log(line)" in log
+    assert "TCP_TX_QUEUE_LINES" in ESP
+    assert "static void tcp_queue_frame(const char *line, size_t len, bool count_frame)" in ESP
+    assert "tcp_write_attempted" not in ESP
+
+
+def test_esp_updates_mdns_in_main_loop():
+    loop = _body(ESP, "void loop()")
+    assert "MDNS.update();" in loop
+
+
+def test_esp_has_single_wifi_reconnect_owner():
+    assert "WiFi.setAutoReconnect(false);" in ESP
+    wifi = _body(ESP, "static void handle_wifi(uint32_t now)")
+    assert "tcp_drop_client();" in wifi

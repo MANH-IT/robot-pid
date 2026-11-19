@@ -26,14 +26,27 @@ PLATFORMIO_BUILD_FLAGS="-D USE_HAL_DRIVER -D STM32F103xB -I include -DROBOT_SYSC
 
 `PWM_TIM_ARR` tự đổi (3199 → 3599) để giữ PWM 20 kHz. Upload mặc định dùng ST-Link (`env:bluepill_f103c8`).
 
-### Nạp dự phòng qua USART1 (khi ST-Link báo `init mode failed`)
+### Nạp qua ROM UART Bootloader (CH340 `COM8`)
+
+STM32F103C8T6 thuộc họ Medium-density value line. Theo AN2606, ROM Bootloader
+của STM32F10xxx chỉ hỗ trợ **USART1**, không hỗ trợ USART2; vì vậy không nạp qua
+`PA2/PA3` dù firmware dùng USART2 làm telemetry. USB-TTL phải nối TX→`PA10`
+(USART1_RX), RX→`PA9` (USART1_TX), GND chung, mức logic 3,3 V.
 
 ```bash
-pio run -e bluepill_serial -t upload
+pio run -d firmware -e bluepill_uart -t upload
 ```
 
-Chuẩn bị: BOOT0=1, BOOT1=0; USB-TTL 3,3 V: TX→PA10, RX→PA9, GND chung; sửa
-`upload_port` trong `platformio.ini` đúng cổng COM. Nạp xong gạt BOOT0=0 và reset.
+Từ thư mục `firmware`: `pio run -e bluepill_uart -t upload`. Env `bluepill_uart`
+dùng `upload_protocol = serial`, `upload_speed = 115200`, `upload_port = COM8`;
+PlatformIO ststm32 gọi `tool-stm32flash` với cờ tương đương:
+
+```bash
+stm32flash -g 0x08000000 -b 115200 -w .pio/build/bluepill_uart/firmware.bin COM8
+```
+
+Chuẩn bị: BOOT0=1, BOOT1/PB2=0, nhấn RESET, sau đó nạp. Xong gạt BOOT0=0 rồi
+reset lại. Env `bluepill_serial` (COM7) vẫn giữ nguyên để dùng dự phòng.
 
 > **Cảnh báo:** PA9/PA10 dùng chung với RPWM2/RPWM3 của BTS7960. Phải ngắt 12 V
 > động cơ và rút dây RPWM2/RPWM3 khỏi driver trước khi nạp, tránh bánh quay.

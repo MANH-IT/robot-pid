@@ -14,6 +14,16 @@ from robot_host.sim_link import SimulatedLink
 from robot_host.tcp_link import TcpLink
 
 
+def positive_float(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise SystemExit("Giá trị số không hợp lệ: %r" % value)
+    if not math.isfinite(number) or number <= 0.0:
+        raise SystemExit("Giá trị phải là số dương hữu hạn: %r" % value)
+    return number
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description="Điều khiển robot Mecanum qua USB-UART hoặc WiFi")
     parser.add_argument("--port", default="/dev/ttyUSB0", help="cổng serial (mặc định /dev/ttyUSB0)")
@@ -43,10 +53,10 @@ def parse_args():
         help="không hiện hướng dẫn lần chạy đầu",
     )
     parser.add_argument("--monitor", action="store_true", help="chỉ in telemetry, không mở GUI")
-    parser.add_argument("--wheel-radius", type=float, default=0.04, help="bán kính bánh hiệu dụng (m)")
-    parser.add_argument("--wheelbase", type=float, default=0.25, help="khoảng cách trục trước-sau (m)")
-    parser.add_argument("--track", type=float, default=0.20, help="khoảng cách hai bánh trái-phải (m)")
-    parser.add_argument("--max-rpm", type=float, default=333.0)
+    parser.add_argument("--wheel-radius", type=positive_float, default=0.04, help="bán kính bánh hiệu dụng (m)")
+    parser.add_argument("--wheelbase", type=positive_float, default=0.25, help="khoảng cách trục trước-sau (m)")
+    parser.add_argument("--track", type=positive_float, default=0.20, help="khoảng cách hai bánh trái-phải (m)")
+    parser.add_argument("--max-rpm", type=positive_float, default=333.0)
     parser.add_argument("--invert-vy", action="store_true", help="đảo chiều đi ngang nếu lắp bánh ngược")
     parser.add_argument("--invert-omega", action="store_true", help="đảo chiều xoay nếu lắp bánh ngược")
     return parser.parse_args()
@@ -85,7 +95,14 @@ def parse_tcp_endpoint(value):
     port = 8080
     if ":" in value:
         host, raw_port = value.rsplit(":", 1)
-        port = int(raw_port)
+        try:
+            port = int(raw_port)
+        except (TypeError, ValueError):
+            raise SystemExit("Cổng TCP không hợp lệ: %r" % raw_port)
+        if port < 1 or port > 65535:
+            raise SystemExit("Cổng TCP phải nằm trong [1, 65535]: %d" % port)
+    if not host:
+        raise SystemExit("Địa chỉ host TCP không được để trống")
     return host, port
 
 
