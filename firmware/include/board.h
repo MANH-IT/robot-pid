@@ -8,7 +8,7 @@
  * M1 = FL, M2 = FR, M3 = RL, M4 = RR.
  * - Encoder: M1/M3 dùng TIM2/TIM4 (x4); M2/M4 dùng EXTI A+B (x4).
  * - Motor: RPWM TIM1_CH1..CH4 + LPWM TIM3_CH1..CH4, 20 kHz (BTS7960).
- * - UART: USART2 PA2/PA3, 115200 8N1.
+ * - UART: USART2 PA2/PA3, 230400 8N1.
  * - PC0: RESERVED / NOT CONNECTED (không có nút E-STOP vật lý trên robot).
  * - LED: PC13 (onboard, active low).
  * - SWDIO/PA13 và SWCLK/PA14 giữ nguyên cấu hình mặc định của SWJ.
@@ -62,28 +62,31 @@ typedef enum {
 #define ENC4_INVERT         (((ENCODER_INVERT_MASK) >> 3u) & 1u)
 
 /* ------------------------------------------------------------
- * 3. RPWM – TIM1_CH1..CH4 (20 kHz) – BTS7960
+ * 3. RPWM – M1: TIM3_CH1; M2: TIM1_CH1; M3: TIM3_CH3; M4: TIM1_CH3 (20 kHz)
  * ------------------------------------------------------------ */
 #define MOTOR1_PWM_PORT     GPIOA
-#define MOTOR1_PWM_PIN      GPIO_PIN_8
+#define MOTOR1_PWM_PIN      GPIO_PIN_6
 #define MOTOR2_PWM_PORT     GPIOA
-#define MOTOR2_PWM_PIN      GPIO_PIN_9
-#define MOTOR3_PWM_PORT     GPIOA
-#define MOTOR3_PWM_PIN      GPIO_PIN_10
+#define MOTOR2_PWM_PIN      GPIO_PIN_8
+#define MOTOR3_PWM_PORT     GPIOB
+#define MOTOR3_PWM_PIN      GPIO_PIN_0
 #define MOTOR4_PWM_PORT     GPIOA
-#define MOTOR4_PWM_PIN      GPIO_PIN_11
+#define MOTOR4_PWM_PIN      GPIO_PIN_10
 
 /* ------------------------------------------------------------
- * 4. LPWM – TIM3_CH1..CH4 (20 kHz) – BTS7960
+ * 4. LPWM – M1: TIM3_CH2; M2: TIM1_CH2; M3: TIM3_CH4; M4: TIM1_CH4 (20 kHz)
  * ------------------------------------------------------------ */
 #define MOTOR1_LPWM_PORT    GPIOA
-#define MOTOR1_LPWM_PIN     GPIO_PIN_6
+#define MOTOR1_LPWM_PIN     GPIO_PIN_7
 #define MOTOR2_LPWM_PORT    GPIOA
-#define MOTOR2_LPWM_PIN     GPIO_PIN_7
+#define MOTOR2_LPWM_PIN     GPIO_PIN_9
 #define MOTOR3_LPWM_PORT    GPIOB
-#define MOTOR3_LPWM_PIN     GPIO_PIN_0
-#define MOTOR4_LPWM_PORT    GPIOB
-#define MOTOR4_LPWM_PIN     GPIO_PIN_1
+#define MOTOR3_LPWM_PIN     GPIO_PIN_1
+#define MOTOR4_LPWM_PORT    GPIOA
+#define MOTOR4_LPWM_PIN     GPIO_PIN_11
+
+#define DRV_EN_PORT         GPIOA
+#define DRV_EN_PIN          GPIO_PIN_5
 
 /* ------------------------------------------------------------
  * 5. USART2 – PA2 TX / PA3 RX → ESP8266 hoặc USB-UART

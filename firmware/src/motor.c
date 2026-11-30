@@ -7,20 +7,22 @@
 #include "board.h"
 #include "robot_config.h"
 
-extern TIM_HandleTypeDef htim1;   /* RPWM M1–M4 */
-extern TIM_HandleTypeDef htim3;   /* LPWM M1–M4 */
+extern TIM_HandleTypeDef htim1;   /* PWM cho M2 và M4 */
+extern TIM_HandleTypeDef htim3;   /* PWM cho M1 và M3 */
 
-/* Mỗi BTS7960 dùng một cặp channel cùng số: TIM1_CHx + TIM3_CHx. */
+/* Mỗi BTS7960 dùng cặp timer/channel riêng theo sơ đồ chân phần cứng. */
 typedef struct {
+    TIM_HandleTypeDef *rpwm_timer;
     uint32_t rpwm_channel;
+    TIM_HandleTypeDef *lpwm_timer;
     uint32_t lpwm_channel;
 } MotorChannel;
 
 static const MotorChannel channels[MOTOR_COUNT] = {
-    { TIM_CHANNEL_1, TIM_CHANNEL_1 },
-    { TIM_CHANNEL_2, TIM_CHANNEL_2 },
-    { TIM_CHANNEL_3, TIM_CHANNEL_3 },
-    { TIM_CHANNEL_4, TIM_CHANNEL_4 }
+    { &htim3, TIM_CHANNEL_1, &htim3, TIM_CHANNEL_2 },
+    { &htim1, TIM_CHANNEL_1, &htim1, TIM_CHANNEL_2 },
+    { &htim3, TIM_CHANNEL_3, &htim3, TIM_CHANNEL_4 },
+    { &htim1, TIM_CHANNEL_3, &htim1, TIM_CHANNEL_4 }
 };
 
 typedef struct {
@@ -53,11 +55,11 @@ static void write_duty(uint8_t index, float duty)
     }
 
     if (duty >= 0.0f) {
-        __HAL_TIM_SET_COMPARE(&htim1, channels[index].rpwm_channel, compare);
-        __HAL_TIM_SET_COMPARE(&htim3, channels[index].lpwm_channel, 0u);
+        __HAL_TIM_SET_COMPARE(channels[index].rpwm_timer, channels[index].rpwm_channel, compare);
+        __HAL_TIM_SET_COMPARE(channels[index].lpwm_timer, channels[index].lpwm_channel, 0u);
     } else {
-        __HAL_TIM_SET_COMPARE(&htim1, channels[index].rpwm_channel, 0u);
-        __HAL_TIM_SET_COMPARE(&htim3, channels[index].lpwm_channel, compare);
+        __HAL_TIM_SET_COMPARE(channels[index].rpwm_timer, channels[index].rpwm_channel, 0u);
+        __HAL_TIM_SET_COMPARE(channels[index].lpwm_timer, channels[index].lpwm_channel, compare);
     }
 }
 
@@ -75,10 +77,10 @@ void motor_init(void)
     uint8_t i;
 
     for (i = 0u; i < MOTOR_COUNT; i++) {
-        HAL_TIM_PWM_Start(&htim1, channels[i].rpwm_channel);
-        HAL_TIM_PWM_Start(&htim3, channels[i].lpwm_channel);
-        __HAL_TIM_SET_COMPARE(&htim1, channels[i].rpwm_channel, 0u);
-        __HAL_TIM_SET_COMPARE(&htim3, channels[i].lpwm_channel, 0u);
+        HAL_TIM_PWM_Start(channels[i].rpwm_timer, channels[i].rpwm_channel);
+        HAL_TIM_PWM_Start(channels[i].lpwm_timer, channels[i].lpwm_channel);
+        __HAL_TIM_SET_COMPARE(channels[i].rpwm_timer, channels[i].rpwm_channel, 0u);
+        __HAL_TIM_SET_COMPARE(channels[i].lpwm_timer, channels[i].lpwm_channel, 0u);
         reset_state(&motor_state[i], 0.0f, HAL_GetTick());
     }
 
@@ -173,8 +175,8 @@ void motor_brake_all(void)
     uint32_t now = HAL_GetTick();
 
     for (i = 0u; i < MOTOR_COUNT; i++) {
-        __HAL_TIM_SET_COMPARE(&htim1, channels[i].rpwm_channel, PWM_TIM_ARR);
-        __HAL_TIM_SET_COMPARE(&htim3, channels[i].lpwm_channel, PWM_TIM_ARR);
+        __HAL_TIM_SET_COMPARE(channels[i].rpwm_timer, channels[i].rpwm_channel, PWM_TIM_ARR);
+        __HAL_TIM_SET_COMPARE(channels[i].lpwm_timer, channels[i].lpwm_channel, PWM_TIM_ARR);
         reset_state(&motor_state[i], 0.0f, now);
     }
 }

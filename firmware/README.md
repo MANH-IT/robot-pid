@@ -24,9 +24,9 @@ Nếu HSE 8 MHz trên board đã được xác nhận, build 72 MHz bằng:
 PLATFORMIO_BUILD_FLAGS="-D USE_HAL_DRIVER -D STM32F103xB -I include -DROBOT_SYSCLK_HZ=72000000u" pio run -d firmware
 ```
 
-`PWM_TIM_ARR` tự đổi (3199 → 3599) để giữ PWM 20 kHz. Upload mặc định dùng ST-Link (`env:bluepill_f103c8`).
+`PWM_TIM_ARR` tự đổi (3199 → 3599) để giữ PWM 20 kHz. Upload mặc định dùng ROM UART Bootloader (`env:bluepill_uart`, USART1/PA9-PA10) như `default_envs` trong `firmware/platformio.ini`; muốn dùng ST-Link phải chọn rõ `-e bluepill_f103c8` hoặc `-e bluepill_stlink_reset`.
 
-### Nạp qua ROM UART Bootloader (CH340 `COM8`)
+### Nạp qua ROM UART Bootloader (USB-TTL 3,3 V, chọn cổng thực tế)
 
 STM32F103C8T6 thuộc họ Medium-density value line. Theo AN2606, ROM Bootloader
 của STM32F10xxx chỉ hỗ trợ **USART1**, không hỗ trợ USART2; vì vậy không nạp qua
@@ -34,19 +34,20 @@ của STM32F10xxx chỉ hỗ trợ **USART1**, không hỗ trợ USART2; vì v�
 (USART1_RX), RX→`PA9` (USART1_TX), GND chung, mức logic 3,3 V.
 
 ```bash
-pio run -d firmware -e bluepill_uart -t upload
+pio run -d firmware -e bluepill_uart -t upload --upload-port COMx
 ```
 
-Từ thư mục `firmware`: `pio run -e bluepill_uart -t upload`. Env `bluepill_uart`
-dùng `upload_protocol = serial`, `upload_speed = 115200`, `upload_port = COM8`;
-PlatformIO ststm32 gọi `tool-stm32flash` với cờ tương đương:
+Từ thư mục `firmware`: `pio run -e bluepill_uart -t upload --upload-port COMx`.
+Env `bluepill_uart` dùng `upload_protocol = serial`, `upload_speed = 115200` và
+không khóa `upload_port`; thay `COMx` bằng cổng USB-TTL thực tế. PlatformIO
+ststm32 gọi `tool-stm32flash` với cờ tương đương:
 
 ```bash
-stm32flash -g 0x08000000 -b 115200 -w .pio/build/bluepill_uart/firmware.bin COM8
+stm32flash -g 0x08000000 -b 115200 -w .pio/build/bluepill_uart/firmware.bin COMx
 ```
 
 Chuẩn bị: BOOT0=1, BOOT1/PB2=0, nhấn RESET, sau đó nạp. Xong gạt BOOT0=0 rồi
-reset lại. Env `bluepill_serial` (COM7) vẫn giữ nguyên để dùng dự phòng.
+reset lại. Env `bluepill_serial` (`upload_port = COM8`) vẫn giữ nguyên để dùng dự phòng.
 
 > **Cảnh báo:** PA9/PA10 dùng chung với RPWM2/RPWM3 của BTS7960. Phải ngắt 12 V
 > động cơ và rút dây RPWM2/RPWM3 khỏi driver trước khi nạp, tránh bánh quay.
@@ -67,7 +68,7 @@ pio run -e bluepill_stlink_reset -t upload
 | `src/pid.c` | PID anti-windup, derivative-on-measurement, dead-zone feedforward |
 | `src/motor.c` | RPWM (TIM1) + LPWM (TIM3) cho BTS7960 |
 | `src/control.c` | 4 PID, động học nghịch, manual, STOP/fault encoder, timeout |
-| `src/protocol.c` | Parser UART dòng lệnh, telemetry 50 Hz, STOP, FRST và sự kiện F |
+| `src/protocol.c` | Parser UART dòng lệnh, telemetry 25 Hz, STOP, FRST và sự kiện F |
 | `include/board.h` | Chân encoder, RPWM/LPWM, UART, LED; PC0 `RESERVED / NOT CONNECTED` |
 | `include/robot_config.h` | Hình học, CPR, gain mặc định, chu kỳ, timeout |
 
@@ -123,7 +124,7 @@ Trong `include/board.h`:
    - chạy `control_step()`,
    - phát sự kiện `F,<code>,<mask>` nếu latch fault đổi,
    - nếu timeout (>500 ms): PWM = 0, reset PID.
-3. Mỗi 20 ms: gửi telemetry.
+3. Mỗi 40 ms: gửi telemetry.
 4. Mỗi 500 ms: nhấp nháy LED PC13.
 
 ## Thêm bánh hoặc đổi chân
@@ -136,8 +137,8 @@ Trong `include/board.h`:
 
 ## Lưu ý
 
-- `VY_INVERTED` trong `robot_config.h` phải khớp `--invert-vy` của host.
-- `OMEGA_INVERTED` trong `robot_config.h` phải khớp `--invert-omega` của host.
+- Với host hiện tại, chỉ dùng `--invert-vy`/`--invert-omega`; host gửi `R,...` nên không cần sửa `VY_INVERTED` hay `OMEGA_INVERTED` trong `robot_config.h`.
+- Hai macro `VY_INVERTED`/`OMEGA_INVERTED` chỉ nên bật khi gửi trực tiếp lệnh `V,...`; bật ở cả hai nơi có thể gây đảo đôi khi chuyển sang `V,...`.
 - Nếu host gửi lệnh `V,...`, cả host và firmware đều tính động học nghịch; phải dùng chung `WHEEL_RADIUS_M`, `WHEELBASE_M`, `TRACK_WIDTH_M`.
 - Nếu host gửi lệnh `R,...`, chỉ host cần đúng hình học; firmware chỉ chạy PID tốc độ.
 - Telemetry gửi RPM ×10 dạng số nguyên, không dùng printf float.

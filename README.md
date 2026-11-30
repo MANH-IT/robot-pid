@@ -2,8 +2,8 @@
 
 Robot di động 4 bánh Mecanum điều khiển phân tầng:
 
-- **Cấp thấp – STM32F103C8T6 (Blue Pill):** đọc 4 encoder Hall (TIM2/TIM4 cho M1/M3; EXTI trên cả kênh A và B cho M2/M4, đều giải mã x4), chạy 4 bộ PID vòng kín chu kỳ 10 ms, xuất 4 cặp RPWM/LPWM 20 kHz (8 kênh) cho driver BTS7960, dừng điều khiển qua lệnh `STOP` và tự dừng sau 500 ms mất lệnh, giao tiếp UART2 115200 bps. Robot hiện **không có nút E-STOP vật lý**. Clock mặc định HSI 64 MHz; có thể build 72 MHz qua `-DROBOT_SYSCLK_HZ=72000000u` (xem `firmware/README.md`).
-- **Cấp cao – Laptop/PC:** tính động học nghịch Mecanum, gửi lệnh vận tốc hoặc RPM, nhận telemetry 50 Hz, vẽ đồ thị và tính odometry. Kết nối robot qua USB-UART hoặc WiFi qua ESP8266 (cầu nối dòng `T/V/F`).
+- **Cấp thấp – STM32F103C8T6 (Blue Pill):** đọc 4 encoder Hall (TIM2/TIM4 cho M1/M3; EXTI trên cả kênh A và B cho M2/M4, đều giải mã x4), chạy 4 bộ PID vòng kín chu kỳ 10 ms, xuất 4 cặp RPWM/LPWM 20 kHz (8 kênh) cho driver BTS7960, dừng điều khiển qua lệnh `STOP` và tự dừng sau 500 ms mất lệnh, giao tiếp UART2 230400 bps. Robot hiện **không có nút E-STOP vật lý**. Clock mặc định HSI 64 MHz; có thể build 72 MHz qua `-DROBOT_SYSCLK_HZ=72000000u` (xem `firmware/README.md`).
+- **Cấp cao – Laptop/PC:** tính động học nghịch Mecanum, gửi lệnh vận tốc hoặc RPM, nhận telemetry 25 Hz, vẽ đồ thị và tính odometry. Kết nối robot qua USB-UART hoặc WiFi qua ESP8266 (yêu cầu token AUTH; telemetry `T/V/F/PONG`).
 
 ## Cấu trúc repo
 
@@ -22,7 +22,7 @@ Robot di động 4 bánh Mecanum điều khiển phân tầng:
 │   │   ├── control.c/.h      # 4 PID + động học nghịch + manual + STOP/fault + timeout
 │   │   └── protocol.c/.h     # UART line protocol, telemetry, STOP/FRST/F
 │   └── platformio.ini
-├── esp8266/                  # NodeMCU V3, cầu nối dòng T/V/F TCP ↔ UART
+├── esp8266/                  # NodeMCU V3, AUTH + whitelist TCP ↔ UART
 │   ├── src/main.cpp           # UART0 sau Serial.swap() (GPIO13/GPIO15)
 │   ├── src/secrets.example.h  # mẫu SSID/mật khẩu; secrets.h được gitignore
 │   └── platformio.ini
@@ -56,10 +56,11 @@ Robot di động 4 bánh Mecanum điều khiển phân tầng:
 
 ## Chạy nhanh
 
-Giao diện Tk Desktop (`host/main.py`) là giao diện duy nhất của dự án. Trên Windows:
+Giao diện Tk Desktop (`host/main.py`) là giao diện điều khiển chính. Host cũng có CLI telemetry qua `main.py --monitor` và công cụ kiểm tra TCP thụ động `host/tools/tcp_telemetry_probe.py`; probe chỉ gửi `AUTH` và không phát lệnh điều khiển. GUI không phải chế độ chỉ đọc. Trên Windows:
 
 ```cmd
 cd /d D:\Robot-PID\host
+set ROBOT_CONTROL_TOKEN=<token-của-bạn>
 python main.py --tcp 172.20.10.10:8080
 ```
 
@@ -103,6 +104,17 @@ overlay setpoint nét đứt và xuất **PNG/CSV** đúng vùng đang xem (PNG 
 Tab **BẢN ĐỒ** vẽ quỹ đạo X-Y từ odometry: lưới tỷ lệ bằng nhau, robot Mecanum +
 hướng/vector vận tốc, displacement và tổng quãng đường; có pan/zoom/fit, bám robot,
 bật/tắt lưới, xóa trail (không reset odometry) và xuất CSV/PNG.
+Tab **VỊ TRÍ** điều khiển cascade trên host: nhập `x_d`, `y_d`, `θ_d` (độ), chọn
+`tương đối`, rồi bấm **Đi tới**; có sẵn nút hình vuông 1 m, đường tròn r=0,5 m và
+**Hủy**. Tham số vòng ngoài chỉnh trực tiếp trên tab, mỗi lần chạy hiện sai số,
+thời gian, vọt lố/RMS và tự lưu CSV 18 cột. Bản đồ vẽ nét đứt quỹ đạo tham chiếu
+và mục tiêu; WASD/QE, `Space`, mất telemetry hoặc mất kết nối sẽ hủy mục tiêu.
+CLI tương đương: `python3 main.py --sim --pos-goal 1 0 0`,
+`--pos-shape square|circle`, `--pos-suite` (3 điểm + square + circle). Cờ
+`--pos-kpx`, `--pos-kpy`, `--pos-kp-theta`, `--pos-v-max`, `--pos-omega-max`,
+`--pos-v-min`, `--pos-omega-min`, `--pos-a-max`, `--pos-alpha-max`, `--pos-eps`,
+`--pos-eps-theta-deg`, `--pos-hold-time`, `--pos-timeout`, `--pos-circle-radius`,
+`--pos-circle-speed`, `--pos-csv-dir` ghi đè cấu hình; không sửa firmware.
 Card **KẾT NỐI** có ô IP/port, nút **Dò ESP** (UDP broadcast) và **Kết nối lại** ngay
 trong app. Tab **NHẬT KÝ** lọc theo mức (Info/Cảnh báo/Lỗi), tự cuộn, copy và xuất
 toàn bộ telemetry ra CSV.
@@ -117,12 +129,15 @@ source .venv/bin/activate
 python3 main.py --port /dev/ttyUSB0
 ```
 
-Qua WiFi (ESP8266 cầu nối dòng `T/V/F`):
+Qua WiFi (ESP8266 cầu nối dòng `T/V/F/PONG`, yêu cầu token AUTH):
 
 ```bash
+export ROBOT_CONTROL_TOKEN="<token-của-bạn>"
 python3 main.py --discover                # tự dò ESP qua UDP broadcast (khuyến nghị)
 python3 main.py --tcp 172.20.10.10:8080   # hoặc dùng IP cố định do hotspot cấp
 ```
+
+Token phải khớp giá trị `ROBOT_CONTROL_TOKEN` lúc build ESP; không lưu token vào repo. Xem [docs/esp8266.md](docs/esp8266.md).
 
 Linux cần quyền cổng serial nếu dùng USB-UART:
 
@@ -144,19 +159,24 @@ pio run
 pio run -t upload
 ```
 
-Dùng ST-Link (mặc định). Nếu ST-Link báo `init mode failed`, nạp qua ROM UART Bootloader:
+Env mặc định trong `firmware/platformio.ini` là `bluepill_uart`: nạp qua ROM UART Bootloader (USART1) bằng USB-TTL 3,3 V. Env này không khóa cổng cố định, nên truyền cổng USB-TTL thực tế lúc nạp:
 
 ```bash
-pio run -e bluepill_uart -t upload
+pio run -t upload --upload-port COMx
 ```
 
-CH340 đang dùng `COM8`, 115200 baud, `upload_protocol = serial` (`stm32flash`).
-STM32F103C8T6 chỉ hỗ trợ USART1 ở ROM Bootloader (AN2606), không hỗ trợ USART2:
-USB-TTL 3,3 V TX→PA10, RX→PA9, GND chung; BOOT0=1, BOOT1/PB2=0, nhấn RESET.
-Xong gạt BOOT0=0 rồi reset. Env `bluepill_serial` (COM7) vẫn giữ nguyên.
-Nếu đã nối ST-Link `RST → R`, có thể thử `pio run -e bluepill_stlink_reset -t upload`
-(connect-under-reset) trước khi chuyển sang USB-TTL.
-**Ngắt 12 V động cơ và rút RPWM2/RPWM3** vì PA9/PA10 dùng chung với PWM 2 bánh.
+STM32F103C8T6 chỉ hỗ trợ USART1 ở ROM Bootloader (AN2606), không hỗ trợ USART2. Theo cấu hình trong repo: BOOT0=1, BOOT1/PB2=0; USB-TTL 3,3 V TX→PA10, RX→PA9, GND chung; sau khi nạp gạt BOOT0=0 rồi reset.
+
+**Trước khi nạp qua UART: ngắt nguồn động cơ 12 V và rút dây RPWM2/RPWM3 khỏi driver.** PA9/PA10 dùng chung với RPWM2/RPWM3 của BTS7960 (xem ghi chú trong `firmware/platformio.ini`).
+
+Để nạp bằng ST-Link, chọn env `bluepill_f103c8` (`upload_protocol = stlink`):
+
+```bash
+pio run -e bluepill_f103c8 -t upload
+```
+
+Nếu đã nối ST-Link `RST → R`, dùng env `bluepill_stlink_reset` (connect-under-reset). Env `bluepill_serial` giữ cổng `COM8` cố định và `upload_protocol = serial`.
+
 Telemetry của STM32 đi qua USART2 (PA2/PA3) tới ESP8266/USB-UART, không qua USB của Blue Pill.
 
 ### 4. Kiểm thử
@@ -168,14 +188,14 @@ python3 -m pytest -q
 
 ### 5. Kết nối WiFi qua ESP8266
 
-NodeMCU V3 (ESP8266) giữ nguyên framing dòng `\n` giữa TCP và UART2 nhưng chỉ chuyển tiếp dòng bắt đầu bằng `T`, `V` hoặc `F` (telemetry, lệnh vận tốc, sự kiện/phản hồi fault). Firmware có sẵn tại `esp8266/src/main.cpp` (PlatformIO, `env:nodemcuv2`).
+NodeMCU V3 (ESP8266) giữ nguyên framing dòng `\n` giữa TCP và UART2. Chiều STM32 → host chỉ chuyển tiếp telemetry/sự kiện (`T/V/F/PONG`); chiều host → STM32 cần `AUTH,<token>` rồi mới chuyển tiếp lệnh điều khiển theo whitelist. Firmware có sẵn tại `esp8266/src/main.cpp` (PlatformIO, `env:nodemcuv2`).
 
 - ESP chạy **STA**, tự kết nối hotspot WiFi cấu hình trong `esp8266/src/secrets.h` (xem `secrets.example.h`); TCP server cổng `8080`.
 - IP do hotspot cấp DHCP (ví dụ `172.20.10.10`) và **có thể đổi sau mỗi lần ESP khởi động lại**. Dùng `python3 main.py --discover` để tự dò (ESP trả lời UDP cổng 8266), hoặc `python3 main.py --tcp <IP_ESP>:8080`; ESP cũng quảng bá mDNS `robot.local`.
 - Khi mất kết nối TCP, host tự xóa vận tốc đích và gửi `STOP` trước khi phát lại lệnh sau khi nối lại.
 - Sau khi kết nối TCP, ESP gửi log khởi động (IP, WiFi) trước telemetry; USB không còn log sau `Serial.swap()`.
 - Nếu dùng USB-UART có dây, giữ `--port /dev/ttyUSB0`.
-- Nạp: `pio run -d esp8266 -t upload`.
+- Nạp: `ROBOT_CONTROL_TOKEN="<token-của-bạn>" pio run -d esp8266 -t upload`.
 - Hướng dẫn nạp và cấu hình ESP: [docs/esp8266.md](docs/esp8266.md).
 
 ## Giao thức UART tóm tắt
@@ -193,7 +213,7 @@ D,<1..4>,<deadzone>\n         # bù dead-zone online
 M,<1..4>,<duty>\n             # PWM vòng hở để hiệu chuẩn
 ```
 
-STM32 → Host, 50 Hz:
+STM32 → Host, 25 Hz:
 
 ```
 T,<t_ms>,<rpm_actual_x10 x4>,<rpm_setpoint_x10 x4>\n
@@ -215,7 +235,7 @@ Chi tiết: [docs/uart_protocol.md](docs/uart_protocol.md).
 | Bánh | Mecanum đường kính 80 mm, R = 0.04 m |
 | Driver | 4 × **BTS7960** (IBT-2); firmware xuất **RPWM + LPWM** trực tiếp — tương thích, xem [docs/pinout.md](docs/pinout.md) |
 | MCU | STM32F103C8T6 Blue Pill |
-| Giao tiếp | NodeMCU V3 ESP8266 cầu nối dòng `T/V/F` TCP ↔ UART, hoặc USB-UART có dây |
+| Giao tiếp | NodeMCU V3 ESP8266 (AUTH + whitelist TCP ↔ UART, telemetry `T/V/F/PONG`), hoặc USB-UART có dây |
 | Host | Laptop/PC chạy Python 3 (Windows/Linux/macOS) |
 | Nguồn | Pin Li-ion 5S 18 V danh định (21 V đầy) → buck 12 V (động cơ), buck 5 V (logic), buck 3,3 V (ESP8266) |
 

@@ -162,11 +162,12 @@ def _point(theta_deg, x=0.0, y=0.0, vx=0.0, vy=0.0):
     return TrajectoryPoint(0.0, x, y, math.radians(theta_deg), vx, vy, 0.0, 0.0)
 
 
-def _robot_geometry(point):
+def _robot_geometry(point, simulated=False):
     view = MapViewport(400, 300, center_x=0.0, center_y=0.0, pixels_per_m=100.0)
     dummy = SimpleNamespace(
         _map_view=view,
         config=SimpleNamespace(wheelbase_m=0.20, track_width_m=0.16),
+        simulated=simulated,
     )
     return RobotGUI._map_robot_geometry(dummy, point), view
 
@@ -257,7 +258,7 @@ def test_map_robot_display_rotates_continuously_through_full_circle():
 
 
 def test_map_velocity_arrow_keeps_raw_odometry_frame():
-    geometry, view = _robot_geometry(_point(0.0, vx=1.0))
+    geometry, view = _robot_geometry(_point(0.0, vx=1.0), simulated=True)
     start, end, speed = geometry["velocity"]
     assert start == pytest.approx(view.world_to_screen(0.0, 0.0))
     assert end[0] > start[0]

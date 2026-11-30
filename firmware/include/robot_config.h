@@ -24,11 +24,12 @@
 
 /* Chu kỳ điều khiển & truyền thông:
  * - 10 ms (100 Hz) cho PID
- * - 20 ms (50 Hz) cho telemetry
+ * - 40 ms (25 Hz) cho telemetry
  * - 500 ms timeout mất lệnh */
 #define ROBOT_CONTROL_PERIOD_MS     10u
-#define ROBOT_TELEMETRY_PERIOD_MS   20u
+#define ROBOT_TELEMETRY_PERIOD_MS   40u
 #define ROBOT_UART_TIMEOUT_MS       500u
+#define UART_TX_BYTE_TIMEOUT_MS     1u
 #define FAULT_RESEND_MS             1000u
 
 /* Hình học robot (đo thực tế trước khi chạy PID): */
@@ -67,6 +68,9 @@
 #define PID_KP_DEFAULT      0.0035f
 #define PID_KI_DEFAULT      0.015f
 #define PID_KD_DEFAULT      0.00015f
+#define PID_KP_MAX          1.0f
+#define PID_KI_MAX          1.0f
+#define PID_KD_MAX          0.1f
 #define PID_OUT_MIN         (-1.0f)
 #define PID_OUT_MAX         (1.0f)
 #define PID_I_MIN           (-0.5f)
@@ -75,7 +79,7 @@
 #define DEADZONE_DEFAULT    0.08f
 
 /* UART & Protocol: */
-#define UART_BAUDRATE       115200u
+#define UART_BAUDRATE       230400u
 #define PROTOCOL_LINE_MAX   96u
 #define RX_RING_SIZE        256u
 #define TX_BUFFER_SIZE      128u

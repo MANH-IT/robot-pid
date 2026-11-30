@@ -18,7 +18,7 @@ class _RecordingLink(object):
     def __init__(self):
         self.velocity = None
 
-    def set_velocity(self, vx, vy, omega):
+    def operator_set_velocity(self, vx, vy, omega):
         self.velocity = (float(vx), float(vy), float(omega))
 
 
@@ -46,7 +46,7 @@ def _key_velocity(*directions):
 
 
 def _advance(link, velocity, steps=10, dt=0.02):
-    link.set_velocity(*velocity)
+    link.operator_set_velocity(*velocity)
     rpms = link._target_rpms()
     link.odometry.reset()
     link.odometry.update(rpms, 0)
@@ -90,7 +90,7 @@ def test_key_mapping_keeps_body_forward_strafe_and_yaw():
 def test_simulated_link_rotates_body_velocity_to_display_frame():
     config = RobotConfig()
     link = SimulatedLink(config, noise_rpm=0.0)
-    link.set_velocity(1.0, 0.0, 0.0)
+    link.operator_set_velocity(1.0, 0.0, 0.0)
     assert link._target_rpms() == pytest.approx(
         inverse_kinematics(-1.0, 0.0, 0.0, config)
     )
@@ -128,6 +128,30 @@ def test_simulation_turns_ccw_for_q_and_cw_for_e():
         heading = _heading(pose, view)
         assert heading[0] * expected_sign < 0.0
         link.close()
+
+
+def test_real_robot_velocity_uses_heading_offset():
+    view = _view(rotation_deg=0.0)
+    dummy = SimpleNamespace(_map_view=view, config=RobotConfig(), simulated=False)
+    point = TrajectoryPoint(0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+    geometry = RobotGUI._map_robot_geometry(dummy, point)
+    heading = _normalized(_vector(geometry["heading"]))
+    velocity = _normalized(_vector(geometry["velocity"][:2]))
+    assert velocity == pytest.approx(heading, abs=1e-6)
+
+
+def test_simulation_velocity_keeps_raw_theta():
+    view = _view(rotation_deg=0.0)
+    dummy = SimpleNamespace(_map_view=view, config=RobotConfig(), simulated=True)
+    point = TrajectoryPoint(0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0)
+    geometry = RobotGUI._map_robot_geometry(dummy, point)
+    heading = _normalized(_vector(geometry["heading"]))
+    velocity = _normalized(_vector(geometry["velocity"][:2]))
+    assert velocity == pytest.approx(heading, abs=1e-6)
+
+
+def _vector(segment):
+    return (segment[1][0] - segment[0][0], segment[1][1] - segment[0][1])
 
 
 def test_simulation_forward_plus_turn_has_aligned_heading_and_path():

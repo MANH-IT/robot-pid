@@ -39,9 +39,9 @@ void pid_init(PidController *pid, float kp, float ki, float kd, float deadzone)
 /* Cập nhật gains PID (không reset integral) */
 void pid_set_gains(PidController *pid, float kp, float ki, float kd)
 {
-    pid->kp = kp;
-    pid->ki = ki;
-    pid->kd = kd;
+    pid->kp = clampf(kp, 0.0f, PID_KP_MAX);
+    pid->ki = clampf(ki, 0.0f, PID_KI_MAX);
+    pid->kd = clampf(kd, 0.0f, PID_KD_MAX);
 }
 
 /* Cài đặt dead-zone (clamp trong [0, 0.5]) */

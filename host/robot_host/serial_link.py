@@ -27,6 +27,21 @@ class SerialLink(RobotLink):
         reader.start()
         writer.start()
 
+    def _send_stop_now(self):
+        with self._serial_lock:
+            ser = self._serial
+            if ser is None:
+                return False
+            try:
+                ser.write(format_stop().encode("ascii"))
+                ser.flush()
+            except Exception:
+                return False
+        with self._lock:
+            if self._pending_stop:
+                self._pending_stop = False
+        return True
+
     def _reader_loop(self):
         try:
             import serial
@@ -43,6 +58,8 @@ class SerialLink(RobotLink):
                     timeout=0.05,
                     write_timeout=0.2,
                 )
+                ser.reset_input_buffer()
+                ser.reset_output_buffer()
                 with self._serial_lock:
                     self._serial = ser
                 self._set_connected(True, "")
@@ -80,16 +97,21 @@ class SerialLink(RobotLink):
         while not self._stop_event.is_set():
             started = time.monotonic()
             kind, line = self._peek_command()
+            error = None
             with self._serial_lock:
                 ser = self._serial
                 if ser is not None:
                     try:
                         ser.write(line.encode("ascii"))
+                        if kind == "stop":
+                            ser.flush()
                     except Exception as exc:
-                        self._set_connected(False, str(exc))
-                        self.stop()
-                    else:
-                        self._commit_command(kind, expected_line=line)
+                        error = exc
+            if error is not None:
+                self._set_connected(False, str(error))
+                self.stop()
+            elif ser is not None:
+                self._commit_command(kind, expected_line=line)
             elapsed = time.monotonic() - started
             remaining = command_period - elapsed
             if remaining > 0.0:

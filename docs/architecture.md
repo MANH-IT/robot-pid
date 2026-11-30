@@ -8,13 +8,13 @@
 │  - GUI Tkinter / teleop                                     │
 │  - Động học nghịch Mecanum (vx, vy, ω) → RPM 4 bánh         │
 │  - Odometry (RPM thực → x, y, θ)                            │
-│  - Gửi lệnh 50 Hz, nhận telemetry 50 Hz                     │
+│  - Gửi lệnh 50 Hz, nhận telemetry 25 Hz                     │
 └──────────────────────────────┬─────────────────────────────┘
                                │ WiFi TCP (hoặc USB-UART)
 ┌──────────────────────────────┴─────────────────────────────┐
-│ ESP8266 NodeMCU V3: cầu nối dòng T/V/F TCP ↔ UART           │
+│ ESP8266: AUTH + whitelist TCP ↔ UART, telemetry T/V/F/PONG   │
 └──────────────────────────────┬─────────────────────────────┘
-                               │ UART2 115200 8N1
+                               │ UART2 230400 8N1
                                │ TX/RX dạng text, newline
 ┌──────────────────────────────┴─────────────────────────────┐
 │ CẤP THẤP: STM32F103C8T6 @ 64 MHz (HSI)                     │
@@ -32,7 +32,7 @@
 
 Lý do phân tầng: vòng PID cần jitter thấp và phải chạy độc lập với GUI/WiFi. STM32 đảm bảo chu kỳ 10 ms ổn định; laptop có thể bận vẽ đồ thị hoặc mạng WiFi chập chờn mà không làm mất vòng kín. Nếu mất kết nối quá 500 ms, firmware tự dừng động cơ.
 
-ESP8266 giữ nguyên framing TCP/UART theo dòng `\n`, nhưng chỉ chuyển tiếp các dòng bắt đầu bằng `T`, `V` hoặc `F` (gồm `F,...` và `FRST,ERR,...`). Bridge không parse nội dung giao thức; mọi lệnh vẫn do laptop tạo ra theo [uart_protocol.md](uart_protocol.md). Firmware ESP hiện tại là `esp8266/src/main.cpp` cho NodeMCU V3 (xem [esp8266.md](esp8266.md)).
+ESP8266 giữ nguyên framing TCP/UART theo dòng `\n`, nhưng chỉ chuyển tiếp các dòng bắt đầu bằng `T`, `V`, `F` hoặc `PONG` (gồm `F,...` và `FRST,ERR,...`). Bridge không parse nội dung giao thức; mọi lệnh vẫn do laptop tạo ra theo [uart_protocol.md](uart_protocol.md). Firmware ESP hiện tại là `esp8266/src/main.cpp` cho NodeMCU V3 (xem [esp8266.md](esp8266.md)).
 
 ## 2. Luồng dữ liệu
 
@@ -40,7 +40,7 @@ ESP8266 giữ nguyên framing TCP/UART theo dòng `\n`, nhưng chỉ chuyển ti
 2. Host tính động học nghịch → 4 RPM đặt, đóng gói `V,...` / `R,...` / `M,...`, gửi 50 Hz qua USB-UART hoặc TCP tới ESP8266.
 3. ESP8266 chuyển nguyên văn byte xuống UART2; STM32 nhận UART ngắt từng byte, parser dòng lệnh, cập nhật setpoint.
 4. Mỗi 10 ms: đọc delta encoder, tính RPM thực, chạy 4 PID, xuất RPWM/LPWM.
-5. Mỗi 20 ms: gửi `T,...` gồm RPM thực và RPM đặt.
+5. Mỗi 40 ms: gửi `T,...` gồm RPM thực và RPM đặt.
 6. Khi latch fault đổi, STM32 gửi `F,<code>,<mask>`; host/GUI hiện banner tương ứng.
 7. Host parse telemetry, cập nhật đồ thị và odometry.
 8. Nếu quá 500 ms không có lệnh hợp lệ, STM32 dừng động cơ.
@@ -69,7 +69,7 @@ vy = R/4 · (-w_FL + w_FR + w_RL - w_RR)
 ω  = R/(4k) · (-w_FL + w_FR - w_RL + w_RR)
 ```
 
-Nếu lắp bánh khiến chiều đi ngang bị đảo, đặt `vy_inverted=True` trong host và `VY_INVERTED 1` trong `robot_config.h`. Nếu chiều xoay bị đảo, dùng `omega_inverted=True` và `OMEGA_INVERTED 1`. Hai bên phải nhất quán.
+Vì host hiện tại tự tính động học nghịch và gửi `R,...`, khi hiệu chỉnh chiều đi ngang/xoay chỉ dùng `--invert-vy`/`--invert-omega`; không cần sửa `VY_INVERTED` hay `OMEGA_INVERTED` trong `robot_config.h`. Hai macro firmware chỉ nên bật khi gửi trực tiếp lệnh `V,...`; bật ở cả hai nơi có thể gây đảo đôi khi chuyển sang `V,...`.
 
 ## 4. Đo tốc độ
 
@@ -123,7 +123,7 @@ Thông số mặc định trong `robot_config.h` chỉ để khởi động: `Kp
 - Robot hiện **không có nút E-STOP vật lý**. PC0 được đánh dấu `RESERVED / NOT CONNECTED`; firmware không cấu hình GPIO/EXTI cho chân này, không có boot check và không có cờ chốt dừng.
 - Lệnh `STOP` từ host gọi `control_stop()` → `halt_all()`: PWM 4 bánh = 0, setpoint = 0, PID reset, chế độ manual tắt. `STOP` **không xóa fault latch**.
 - Timeout 500 ms gọi cùng đường dừng khi không nhận lệnh hợp lệ.
-- Fault feedback encoder (`ENCODER_NO_FEEDBACK_MS`) gọi `halt_all()`, lưu `FAULT_ENCODER_FEEDBACK` và mask bánh; giữ dừng cho tới lệnh `FRST` hợp lệ. RPM 0, `STOP`, timeout và manual đều không clear fault. `FRST` bị từ chối với `FRST,ERR,UNSAFE` nếu còn setpoint/manual, và không mark_alive khi lỗi.
+- Fault feedback encoder (`ENCODER_NO_FEEDBACK_MS`) gọi `halt_all()`, lưu `FAULT_ENCODER_FEEDBACK` và mask bánh; giữ dừng cho tới lệnh `FRST` hợp lệ. RPM 0, `STOP`, timeout và manual đều không clear fault. `FRST` bị từ chối với `FRST,ERR,UNSAFE` nếu còn setpoint/manual, encoder còn signal-fault hoặc chưa có xung encoder mới trong cửa sổ 2 giây sau fault/reset, và không mark_alive khi lỗi.
 - Các cơ chế trên chỉ dừng điều khiển; chúng **không ngắt nguồn 12 V động cơ**. Muốn dừng khẩn cấp thực sự cần mạch cắt công suất độc lập với firmware.
 
 ## 8. Odometry
@@ -138,12 +138,21 @@ y += (vx·sinθ + vy·cosθ)·dt
 
 `dt` lấy từ timestamp `t_ms` trong telemetry, không phụ thuộc tốc độ vẽ GUI. Góc θ được chuẩn hóa về `[-π, π]`.
 
-## 9. Giới hạn và hướng phát triển
+## 9. Vòng điều khiển vị trí trên host
+
+Vòng ngoài chạy trong `RobotLink._update_telemetry()` mỗi lần telemetry tới (25 Hz): pose odometry → sai số đã xoay về thân robot → `(vx, vy, ω)` → chế độ `velocity` hiện có → host tự tính động học nghịch và gửi lệnh `R,...`; firmware
+ vẫn giữ nguyên PID tốc độ 10 ms. Luật này nằm ở `host/robot_host/link.py:219-245`, không thêm lệnh/protocol mới.
+
+`PositionController` hỗ trợ đi tới điểm, đường thẳng, hình vuông và đường tròn; điều khiển gồm feed-forward quỹ đạo, P trên sai số, clamp giữ hướng, tốc độ tối thiểu, slew rate, ngưỡng `pos_eps`/`pos_eps_theta_deg`, hold time và timeout: `host/robot_host/position.py:242-518`. Các tham số nằm trong `RobotConfig` (`host/robot_host/config.py:43-58`), có cờ CLI `--pos-*` (`host/main.py:68-95`) và tab GUI **VỊ TRÍ** (`host/robot_host/gui.py:1153`, `host/robot_host/gui.py:1751`).
+
+Mỗi lần kết thúc tự xuất CSV 18 cột qua `PositionController.export_csv()`; mapping lệnh vị trí của mô phỏng được đảo `vx/vy` để khớp chiều world của `SimulatedLink`: `host/robot_host/sim_link.py:53`. Lái tay, STOP, reset fault, stale telemetry hoặc latched safety đều gọi `abort()` trước khi phát lệnh, xem `host/robot_host/link.py:83-155` và `host/robot_host/link.py:270-286`.
+
+## 10. Giới hạn và hướng phát triển
 
 - Encoder bánh 2 & 4 giải mã mềm x4 nhưng vẫn nhạy nhiễu hơn TIM2/TIM4 vì EXTI không có bộ lọc phần cứng; cần kiểm tra realtime ở tốc độ tối đa.
 - Chưa có E-STOP vật lý/cắt nguồn động cơ; `STOP` và timeout chỉ là dừng điều khiển, không thay thế mạch ngắt công suất.
 - Chưa có IMU; odometry sẽ trôi khi bánh trượt.
-- Chưa có PID vị trí/heading; hiện tại là vòng kín tốc độ.
+- Vòng vị trí chạy trên host theo telemetry; firmware STM32 vẫn chỉ có vòng kín tốc độ.
 - WiFi thêm độ trễ và jitter so với USB-UART; timeout 500 ms vẫn bảo vệ robot nhưng nên ưu tiên USB-UART khi hiệu chuẩn PID.
 - Chế độ PWM thủ công chỉ điều khiển một bánh tại một thời điểm; các bánh còn lại dừng.
 - Có thể lưu PID vào flash hoặc thêm ROS 2 bridge.

@@ -6,20 +6,20 @@
 |---|---|
 | UART | USART2 |
 | Chân STM32 | PA2 = TX, PA3 = RX |
-| Baudrate | 115200 |
+| Baudrate | 230400 |
 | Frame | 8 data, no parity, 1 stop (8N1) |
 | Logic | 3,3 V |
 | Kết thúc dòng | `\n` (firmware bỏ qua `\r`) |
 | Độ dài dòng tối đa | 95 ký tự |
 | Chu kỳ lệnh host | 50 Hz |
-| Chu kỳ telemetry | 20 ms (50 Hz) |
+| Chu kỳ telemetry | 40 ms (25 Hz) |
 
 Nối chéo TX/RX, nối chung GND. Không nối 5 V của Blue Pill với ESP8266 hoặc USB-UART.
 
 Host có thể kết nối theo hai cách:
 
 - **USB-UART có dây:** `/dev/ttyUSB0` hoặc `COMx`, dùng trực tiếp giao thức dưới đây.
-- **WiFi qua ESP8266:** NodeMCU V3 chuyển tiếp dòng `T/V/F` giữa TCP ↔ UART. Laptop mở TCP tới ESP và gửi đúng các dòng lệnh; không cần thêm lớp giao thức. Xem [esp8266.md](esp8266.md).
+- **WiFi qua ESP8266:** NodeMCU V3 yêu cầu `AUTH,<token>` rồi chuyển tiếp lệnh theo whitelist TCP → UART; chiều UART → TCP chỉ nhận `T/V/F/PONG`. Laptop mở TCP tới ESP, gửi AUTH rồi gửi đúng các dòng lệnh. Xem [esp8266.md](esp8266.md).
 
 ## 2. Host → STM32
 
@@ -41,7 +41,7 @@ V,0.0000,0.2500,0.0000
 V,0.0000,0.0000,1.2000
 ```
 
-Có thể bỏ tiền tố `V,` khi gửi đúng 3 số:
+Chỉ khi kết nối trực tiếp USB-UART: có thể bỏ tiền tố `V,` khi gửi đúng 3 số:
 
 ```
 0.3,0,0
@@ -61,7 +61,7 @@ R,<rpm1>,<rpm2>,<rpm3>,<rpm4>\n
 
 Thứ tự bánh: FL, FR, RL, RR. RPM dương = bánh quay chiều tiến.
 Firmware kẹp từng giá trị vào `[-333, +333]`.
-Có thể bỏ tiền tố `R,` khi gửi đúng 4 số.
+Chỉ khi kết nối trực tiếp USB-UART: có thể bỏ tiền tố `R,` khi gửi đúng 4 số.
 
 Ví dụ:
 
@@ -85,11 +85,17 @@ FRST\n
 ```
 
 Lệnh này chỉ clear latch `FAULT_ENCODER_FEEDBACK` khi đang có fault **và** an toàn:
-không có bánh nào ở chế độ manual `M,...` và cả 4 setpoint RPM đang bằng 0.
+không có bánh nào ở chế độ manual `M,...`, cả 4 setpoint RPM đang bằng 0, không
+có bánh nào đang signal-fault, và cả 4 encoder có xung mới trong vòng 2 giây
+(kể cả xung mới sau fault/reset gần nhất).
 
 - Thành công: `F,0,0\n` (đồng thời là sự kiện clear).
 - Không có fault: `FRST,ERR,NOFAULT\n`.
-- Có setpoint/manual: `FRST,ERR,UNSAFE\n`.
+- Setpoint/manual/encoder chưa sạch: `FRST,ERR,UNSAFE\n`.
+
+Nếu robot đứng yên không tạo xung encoder, hãy quay nhẹ bánh trước khi gửi
+`FRST`. Cửa sổ xác thực sau reset là 2 giây; sau đó firmware trở lại cơ chế
+giám sát feedback bình thường trong chu trình điều khiển.
 
 Khi lỗi, firmware **không đổi trạng thái fault** và **không cập nhật alive timeout**.
 Khi thành công, firmware halt PWM, xóa latch/PID/setpoint rồi đánh dấu alive; setpoint
@@ -158,7 +164,7 @@ STOP
 
 ## 3. STM32 → Host
 
-Telemetry 50 Hz:
+Telemetry 25 Hz:
 
 ```
 T,<t_ms>,<a1>,<a2>,<a3>,<a4>,<s1>,<s2>,<s3>,<s4>\n
@@ -214,7 +220,7 @@ Các dòng lệnh không hợp lệ không được tính là "alive".
 - Lệnh `STOP` được giữ nguyên: firmware gọi `control_stop()`, đưa duty PWM của cả 4 bánh về 0, reset PID/setpoint và đưa controller về trạng thái an toàn.
 - Timeout 500 ms và fault feedback encoder dùng cùng cơ chế dừng điều khiển này.
 - Không có cờ chốt dừng từ phần cứng: sau `STOP`, một lệnh `V`/`R`/`M` hợp lệ mới cho robot chạy lại. Fault encoder là latch riêng: `STOP` và RPM 0 **không** clear; chỉ lệnh `FRST` hợp lệ mới clear (xem 2.4). `FRST` không tự chạy lại setpoint cũ.
-- Telemetry vẫn tiếp tục gửi 50 Hz với RPM thực và setpoint 0.
+- Telemetry vẫn tiếp tục gửi 25 Hz với RPM thực và setpoint 0.
 - Các cơ chế trên **không cắt nguồn động cơ**. Dừng khẩn cấp thực sự cần mạch ngắt công suất 12 V độc lập với firmware.
 
 ## 5. Ví dụ một phiên

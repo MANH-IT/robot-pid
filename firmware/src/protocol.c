@@ -118,7 +118,7 @@ static void send_text(const char *text)
     for (i = 0u; i < length; i++) {
         start = HAL_GetTick();
         while (!__HAL_UART_GET_FLAG(&huart2, UART_FLAG_TXE)) {
-            if ((uint32_t)(HAL_GetTick() - start) > 10u) {
+            if ((uint32_t)(HAL_GetTick() - start) > UART_TX_BYTE_TIMEOUT_MS) {
                 return;
             }
         }
@@ -135,7 +135,7 @@ static void send_text(const char *text)
  * - V: lệnh vận tốc
  * - R: lệnh RPM trực tiếp
  * - Nếu không có tiền tố: parse số và tự động phân loại */
-static void handle_line(char *line)
+static uint8_t handle_line(char *line)
 {
     float values[5];
     int count;
@@ -143,28 +143,28 @@ static void handle_line(char *line)
     if (strncmp(line, "STOP", 4) == 0 && line[4] == '\0') {
         control_stop();
         mark_alive();
-        return;
+        return 1u;
     }
 
     if (strncmp(line, "FRST", 4) == 0 && line[4] == '\0') {
         if (control_get_fault_code() == FAULT_NONE) {
             send_text("FRST,ERR,NOFAULT\n");
-            return;
+            return 0u;
         }
         if (!control_fault_reset_is_safe()) {
             send_text("FRST,ERR,UNSAFE\n");
-            return;
+            return 0u;
         }
         control_reset_fault();
         mark_alive();
         protocol_process_fault_event();
-        return;
+        return 0u;
     }
 
     if (strncmp(line, "PING", 4) == 0 && line[4] == '\0') {
         send_text("PONG\n");
         mark_alive();
-        return;
+        return 0u;
     }
 
     if ((line[0] == 'P' || line[0] == 'p') && line[1] == ',') {
@@ -176,7 +176,7 @@ static void handle_line(char *line)
                 mark_alive();
             }
         }
-        return;
+        return 0u;
     }
 
     if ((line[0] == 'D' || line[0] == 'd') && line[1] == ',') {
@@ -188,7 +188,7 @@ static void handle_line(char *line)
                 mark_alive();
             }
         }
-        return;
+        return 0u;
     }
 
     if ((line[0] == 'M' || line[0] == 'm') && line[1] == ',') {
@@ -200,7 +200,7 @@ static void handle_line(char *line)
                 mark_alive();
             }
         }
-        return;
+        return 0u;
     }
 
     if ((line[0] == 'V' || line[0] == 'v') && line[1] == ',') {
@@ -209,7 +209,7 @@ static void handle_line(char *line)
             control_set_velocity(values[0], values[1], values[2]);
             mark_alive();
         }
-        return;
+        return 0u;
     }
 
     if ((line[0] == 'R' || line[0] == 'r') && line[1] == ',') {
@@ -218,7 +218,7 @@ static void handle_line(char *line)
             control_set_wheel_rpm(values);
             mark_alive();
         }
-        return;
+        return 0u;
     }
 
     count = parse_floats(line, values, 5);
@@ -229,6 +229,7 @@ static void handle_line(char *line)
         control_set_wheel_rpm(values);
         mark_alive();
     }
+    return 0u;
 }
 
 /* Khởi tạo protocol:
@@ -278,7 +279,12 @@ void protocol_process(void)
         if (character == '\n') {
             if (!line_overflow && line_length > 0u) {
                 line_buffer[line_length] = '\0';
-                handle_line(line_buffer);
+                if (handle_line(line_buffer)) {
+                    rx_tail = rx_head;
+                    line_length = 0u;
+                    line_overflow = 0u;
+                    return;
+                }
             }
             line_length = 0u;
             line_overflow = 0u;
@@ -369,7 +375,7 @@ void protocol_send_telemetry(uint32_t now_ms)
     for (i = 0; i < (size_t)length; i++) {
         start = HAL_GetTick();
         while (!__HAL_UART_GET_FLAG(&huart2, UART_FLAG_TXE)) {
-            if ((uint32_t)(HAL_GetTick() - start) > 10u) {
+            if ((uint32_t)(HAL_GetTick() - start) > UART_TX_BYTE_TIMEOUT_MS) {
                 return;
             }
         }

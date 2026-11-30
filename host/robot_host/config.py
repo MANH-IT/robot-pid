@@ -1,6 +1,7 @@
 """Cấu hình dùng chung cho host. Giữ đồng bộ với firmware/include/robot_config.h."""
 
 import math
+import os
 
 
 class RobotConfig(object):
@@ -15,8 +16,10 @@ class RobotConfig(object):
     - scale_to_limit: co lại nếu vượt max_rpm
     - command_rate_hz: tần số gửi lệnh (50 Hz)
     - telemetry_timeout_s: timeout telemetry (0.5 s)
+    - tcp_token: token AUTH gửi cho ESP8266 (mặc định lấy env ROBOT_CONTROL_TOKEN)
     - max_linear_speed: tốc độ tiến tối đa (m/s)
-    - max_angular_speed: tốc độ xoay tối đa (rad/s)"""
+    - max_angular_speed: tốc độ xoay tối đa (rad/s)
+    - pos_*: tham số vòng vị trí trên host (xem docs/architecture.md)"""
     def __init__(
         self,
         wheel_radius_m=0.04,
@@ -28,14 +31,31 @@ class RobotConfig(object):
         omega_inverted=False,
         scale_to_limit=True,
         serial_port="/dev/ttyUSB0",
-        baudrate=115200,
+        baudrate=230400,
         transport="serial",
         tcp_host="172.20.10.10",
         tcp_port=8080,
+        tcp_token=None,
         command_rate_hz=50.0,
         telemetry_timeout_s=0.5,
         max_linear_speed=1.2,
         max_angular_speed=2.5,
+        pos_kpx=2.0,
+        pos_kpy=2.0,
+        pos_kp_theta=3.0,
+        pos_v_max=0.6,
+        pos_omega_max=2.0,
+        pos_v_min=0.03,
+        pos_omega_min=0.15,
+        pos_a_max=0.8,
+        pos_alpha_max=3.0,
+        pos_eps=0.010,
+        pos_eps_theta_deg=2.0,
+        pos_hold_time=0.3,
+        pos_timeout=20.0,
+        pos_circle_radius=0.5,
+        pos_circle_speed=0.2,
+        pos_csv_dir="",
     ):
         self.wheel_radius_m = float(wheel_radius_m)
         self.wheelbase_m = float(wheelbase_m)
@@ -50,10 +70,28 @@ class RobotConfig(object):
         self.transport = str(transport)
         self.tcp_host = str(tcp_host)
         self.tcp_port = int(tcp_port)
+        token = os.environ.get("ROBOT_CONTROL_TOKEN", "") if tcp_token is None else tcp_token
+        self.tcp_token = "" if token is None else str(token)
         self.command_rate_hz = float(command_rate_hz)
         self.telemetry_timeout_s = float(telemetry_timeout_s)
         self.max_linear_speed = float(max_linear_speed)
         self.max_angular_speed = float(max_angular_speed)
+        self.pos_kpx = float(pos_kpx)
+        self.pos_kpy = float(pos_kpy)
+        self.pos_kp_theta = float(pos_kp_theta)
+        self.pos_v_max = float(pos_v_max)
+        self.pos_omega_max = float(pos_omega_max)
+        self.pos_v_min = float(pos_v_min)
+        self.pos_omega_min = float(pos_omega_min)
+        self.pos_a_max = float(pos_a_max)
+        self.pos_alpha_max = float(pos_alpha_max)
+        self.pos_eps = float(pos_eps)
+        self.pos_eps_theta_deg = float(pos_eps_theta_deg)
+        self.pos_hold_time = float(pos_hold_time)
+        self.pos_timeout = float(pos_timeout)
+        self.pos_circle_radius = float(pos_circle_radius)
+        self.pos_circle_speed = float(pos_circle_speed)
+        self.pos_csv_dir = str(pos_csv_dir)
 
     @property
     def yaw_arm_m(self):
@@ -109,8 +147,25 @@ class RobotConfig(object):
             transport=self.transport,
             tcp_host=self.tcp_host,
             tcp_port=self.tcp_port,
+            tcp_token=self.tcp_token,
             command_rate_hz=self.command_rate_hz,
             telemetry_timeout_s=self.telemetry_timeout_s,
             max_linear_speed=self.max_linear_speed,
             max_angular_speed=self.max_angular_speed,
+            pos_kpx=self.pos_kpx,
+            pos_kpy=self.pos_kpy,
+            pos_kp_theta=self.pos_kp_theta,
+            pos_v_max=self.pos_v_max,
+            pos_omega_max=self.pos_omega_max,
+            pos_v_min=self.pos_v_min,
+            pos_omega_min=self.pos_omega_min,
+            pos_a_max=self.pos_a_max,
+            pos_alpha_max=self.pos_alpha_max,
+            pos_eps=self.pos_eps,
+            pos_eps_theta_deg=self.pos_eps_theta_deg,
+            pos_hold_time=self.pos_hold_time,
+            pos_timeout=self.pos_timeout,
+            pos_circle_radius=self.pos_circle_radius,
+            pos_circle_speed=self.pos_circle_speed,
+            pos_csv_dir=self.pos_csv_dir,
         )

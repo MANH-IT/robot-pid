@@ -179,8 +179,8 @@ R_eff = 0.04 · 2.00 / 2.10 = 0.0381 m
 
 - `--wheelbase`: khoảng cách tâm bánh trước–sau.
 - `--track`: khoảng cách tâm hai bánh trái–phải.
-- Nếu robot đi ngang ngược chiều: thêm `--invert-vy` ở host và đặt `VY_INVERTED 1` trong firmware (phải đồng bộ).
-- Nếu robot xoay ngược chiều: thêm `--invert-omega` ở host và đặt `OMEGA_INVERTED 1` trong firmware (phải đồng bộ).
+- Nếu robot đi ngang ngược chiều: thêm `--invert-vy` ở host. Host hiện gửi `R,...` nên không cần sửa `VY_INVERTED` trong firmware.
+- Nếu robot xoay ngược chiều: thêm `--invert-omega` ở host. Host hiện gửi `R,...` nên không cần sửa `OMEGA_INVERTED` trong firmware.
 - Nếu quay tại chỗ bị lệch góc, hiệu chỉnh `wheelbase`/`track` hoặc đo trực tiếp `YAW_ARM_M`.
 
 ### 5.3 Kiểm tra 360°

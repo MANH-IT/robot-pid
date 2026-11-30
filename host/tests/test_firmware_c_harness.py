@@ -10,6 +10,7 @@ INCLUDES = [
     "-I" + str(ROOT / "firmware" / "include"),
 ]
 FLAGS = ["-std=c99", "-Wall", "-Wextra", "-Werror"]
+CXX_FLAGS = ["-std=c++17", "-Wall", "-Wextra", "-Werror"]
 
 
 def _build_and_run(tmp_path, name, sources):
@@ -21,6 +22,15 @@ def _build_and_run(tmp_path, name, sources):
     result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     assert name.upper().replace("_", "_") + "_OK" in result.stdout, result.stdout
+
+
+def _build_cpp(tmp_path, name, sources, flags=None):
+    binary = tmp_path / name
+    command = ["g++"] + CXX_FLAGS + INCLUDES + list(flags or []) + [str(source) for source in sources]
+    command += ["-o", str(binary)]
+    compiled = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    assert compiled.returncode == 0, compiled.stderr + compiled.stdout
+    return binary
 
 
 def test_control_logic_harness(tmp_path):
@@ -90,3 +100,41 @@ def test_motor_logic_harness(tmp_path):
             HARNESS / "motor_main.c",
         ],
     )
+
+
+def test_tcp_bridge_logic_harness(tmp_path):
+    binary = _build_cpp(
+        tmp_path,
+        "tcp_logic_harness",
+        [HARNESS / "tcp_logic_main.cpp"],
+        ["-DTCP_LOGIC_TEST"],
+    )
+    cases = [
+        "queue_reset",
+        "queue_lifecycle",
+        "partial_write",
+        "write_zero_retry",
+        "socket_closed",
+        "retry_reset",
+        "reconnect",
+        "prepare_session",
+        "drop_data_frames",
+        "auth_reply_session",
+        "compaction_sequence",
+        "compaction_wrap",
+        "compaction_metadata",
+        "compaction_empty",
+        "compaction_all_logs",
+        "compaction_all_telemetry",
+        "compaction_full",
+        "disconnect_log",
+        "queue_bounds",
+    ]
+    for case in cases:
+        result = subprocess.run([str(binary), case], cwd=ROOT, capture_output=True, text=True)
+        assert result.returncode == 0, "%s\n%s\n%s" % (case, result.stdout, result.stderr)
+        assert "FAIL" not in result.stdout + result.stderr, "%s\n%s\n%s" % (
+            case,
+            result.stdout,
+            result.stderr,
+        )

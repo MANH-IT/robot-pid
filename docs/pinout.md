@@ -2,7 +2,7 @@
 
 Thiết kế dây dưới đây được tính lại theo **BOM hiện tại** ([bom.md](bom.md)):
 
-- Pin Li-ion 5S 4 Ah (18 V danh định, 21 V khi đầy) có BMS.
+- Pin Li-ion 5S 6,0 Ah (18 V danh định, 21 V khi đầy) có BMS.
 - Buck 20 A: 21 V → 12 V cho 4 × driver cầu H.
 - LM2596: 21 V → 5 V / 3 A cho Blue Pill, logic driver, encoder.
 - Buck 3,3 V: 5 V → 3,3 V / > 500 mA cho ESP8266 (hoặc cấp NodeMCU qua VIN 5 V).
@@ -13,7 +13,7 @@ Thiết kế dây dưới đây được tính lại theo **BOM hiện tại** (
 ## 1. Sơ đồ khối nguồn
 
 ```
-Pin 5S 18 V (21 V đầy) 4 Ah + BMS
+Pin 5S 18 V (21 V đầy) 6,0 Ah + BMS
   P+ ──► Cầu chì 15 A ──► [dự phòng: E-STOP cắt công suất, hiện chưa lắp] ──► Bus pin
   P- ───────────────────────────────► Điểm sao GND
                                          │
@@ -79,7 +79,7 @@ I_pin = 173,6 / 18,5 ≈ 9,4 A
 ```
 
 - BMS và cầu chì phải chịu **≥ 10 A liên tục ngắn hạn**, tốt nhất ≥ 20 A đỉnh.
-- Thời gian chạy lý thuyết: `4 Ah × 0,8 / 1,89 ≈ 1,7 h`; thực tế 1,2–1,5 h do tải thay đổi.
+- Thời gian chạy lý thuyết: `6,0 Ah × 0,8 / 1,89 ≈ 2,5 h`; thực tế 1,8–2,2 h do tải thay đổi.
 - Dòng khởi động có thể vượt 9,4 A trong vài trăm ms; chọn cầu chì **slow-blow**.
 
 ### 2.4 Kiểm tra công suất buck
@@ -261,11 +261,12 @@ Dòng qua cầu chia ≈ 5 / 30 kΩ ≈ 0,167 mA
 
 Dùng CP2102/CH340 ở mức logic 3,3 V. Không nối 5 V TTL vào PA2/PA3.
 
-Khi nạp qua ROM Bootloader (`pio run -e bluepill_uart -t upload`, CH340 `COM8`),
-cần BOOT0=1, BOOT1/PB2=0 và TX→PA10, RX→PA9. AN2606 chỉ hỗ trợ USART1 cho
-STM32F10xxx, không hỗ trợ USART2. **PA9/PA10 dùng chung với RPWM2/RPWM3**, nên
-phải ngắt 12 V động cơ và rút dây RPWM2/RPWM3 khỏi driver trước khi nạp. Env
-`bluepill_serial` (COM7) vẫn giữ nguyên để dùng dự phòng.
+Khi nạp qua ROM Bootloader (`pio run -e bluepill_uart -t upload --upload-port COMx`,
+USB-TTL 3,3 V), cần BOOT0=1, BOOT1/PB2=0 và TX→PA10, RX→PA9. AN2606 chỉ hỗ trợ
+USART1 cho STM32F10xxx, không hỗ trợ USART2. **PA9/PA10 dùng chung với RPWM2/RPWM3**,
+nên phải ngắt 12 V động cơ và rút dây RPWM2/RPWM3 khỏi driver trước khi nạp. Thay
+`COMx` bằng cổng USB-TTL thực tế; env `bluepill_serial` (`upload_port = COM8`) vẫn
+giữ nguyên để dùng dự phòng.
 
 ### 4.8 Bảng chân STM32F103C8T6
 
@@ -307,7 +308,7 @@ Thứ tự bánh: **#1 = FL, #2 = FR, #3 = RL, #4 = RR**.
 - TIM3 CH1–CH4 (PA6, PA7, PB0, PB1) → LPWM M1–M4.
 - TIM2/TIM4 encoder mode TI12 → M1/M3 (x4).
 - M2/M4 giải mã mềm x4 qua EXTI10/11 (PB10/PB11) và EXTI8/9 (PB8/PB9).
-- USART2 (PA2/PA3) @ 115200 8N1.
+- USART2 (PA2/PA3) @ 230400 8N1.
 
 ### 4.10 PC0 – RESERVED / NOT CONNECTED
 

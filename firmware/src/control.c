@@ -13,6 +13,7 @@ extern TIM_HandleTypeDef htim4;
 
 #define ENCODER_HEALTH_EVIDENCE_MS 2000u
 #define ENCODER_RECOVERY_SAMPLES 10u
+#define POST_RESET_ARM_WINDOW_MS 2000u
 
 static Encoder encoders[MOTOR_COUNT];
 static PidController pids[MOTOR_COUNT];
@@ -24,6 +25,7 @@ static uint32_t encoder_activity_ms[MOTOR_COUNT];
 static uint32_t post_reset_activity_ms[MOTOR_COUNT];
 static uint8_t encoder_recovery_samples[MOTOR_COUNT];
 static uint8_t post_reset_arming;
+static uint32_t post_reset_arm_ms;
 static uint8_t feedback_fault;
 static uint8_t feedback_fault_mask;
 static uint8_t fault_code;
@@ -41,6 +43,13 @@ static void clear_encoder_health(void)
         encoder_recovery_samples[index] = 0u;
     }
     post_reset_arming = 0u;
+    post_reset_arm_ms = 0u;
+}
+
+static void arm_post_reset(uint32_t now)
+{
+    post_reset_arming = 1u;
+    post_reset_arm_ms = now;
 }
 
 static uint8_t encoder_activity_ready(uint32_t now, const uint32_t evidence[MOTOR_COUNT])
@@ -225,7 +234,7 @@ static void monitor_feedback(float dt)
         fault_code = FAULT_ENCODER_FEEDBACK;
         halt_all();
         clear_encoder_health();
-        post_reset_arming = 1u;
+        arm_post_reset(HAL_GetTick());
     }
 }
 
@@ -307,13 +316,19 @@ void control_step(float dt, uint8_t enabled)
 {
     uint8_t index;
     float pid_dt;
+    uint32_t now;
 
     if (dt <= 0.0f) {
         return;
     }
 
+    now = HAL_GetTick();
     encoder_sample_all(dt);
-    update_encoder_health(HAL_GetTick());
+    update_encoder_health(now);
+    if (post_reset_arming &&
+        (uint32_t)(now - post_reset_arm_ms) > POST_RESET_ARM_WINDOW_MS) {
+        post_reset_arming = 0u;
+    }
     for (index = 0u; index < MOTOR_COUNT; index++) {
         actual_rpm[index] = encoder_get_rpm((MotorId)index);
     }
@@ -388,7 +403,7 @@ void control_reset_fault(void)
     halt_all();
     clear_feedback_state();
     clear_encoder_health();
-    post_reset_arming = 1u;
+    arm_post_reset(HAL_GetTick());
 }
 
 uint8_t control_get_fault_code(void)

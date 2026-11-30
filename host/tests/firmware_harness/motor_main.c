@@ -33,7 +33,7 @@ int main(void)
     motor_set(0u, 0.5f);
     CHECK(harness_compare_count == 2u);
     CHECK(harness_compare_channel(0u) == TIM_CHANNEL_1);
-    CHECK(harness_compare_channel(1u) == TIM_CHANNEL_1);
+    CHECK(harness_compare_channel(1u) == TIM_CHANNEL_2);
     CHECK(harness_compare_value(0u) > 0u);
     CHECK(harness_compare_value(1u) == 0u);
 
@@ -62,8 +62,8 @@ int main(void)
     harness_tick_ms = 30u;
     motor_set(0u, -1.0f);
     CHECK(harness_compare_count == 6u);
-    CHECK(harness_compare_channel(5u) == TIM_CHANNEL_1);
-    CHECK(harness_compare_value(5u) == 640u);
+    CHECK(harness_compare_channel(5u) == TIM_CHANNEL_2);
+    CHECK(harness_compare_value(5u) == (uint32_t)(0.2f * (float)PWM_TIM_ARR + 0.5f));
 
     printf("MOTOR_HARNESS_OK\n");
     return 0;

@@ -27,7 +27,7 @@ def positive_float(value):
 def parse_args():
     parser = argparse.ArgumentParser(description="Điều khiển robot Mecanum qua USB-UART hoặc WiFi")
     parser.add_argument("--port", default="/dev/ttyUSB0", help="cổng serial (mặc định /dev/ttyUSB0)")
-    parser.add_argument("--baud", type=int, default=115200)
+    parser.add_argument("--baud", type=int, default=230400)
     parser.add_argument(
         "--tcp",
         nargs="?",
@@ -39,6 +39,11 @@ def parse_args():
         "--discover",
         action="store_true",
         help="dò ESP8266 qua UDP broadcast thay vì dùng IP cố định",
+    )
+    parser.add_argument(
+        "--tcp-token",
+        default=None,
+        help="token AUTH cho ESP8266 (mặc định lấy env ROBOT_CONTROL_TOKEN)",
     )
     parser.add_argument("--sim", action="store_true", help="chạy mô phỏng, không cần phần cứng")
     parser.add_argument(
@@ -59,33 +64,143 @@ def parse_args():
     parser.add_argument("--max-rpm", type=positive_float, default=333.0)
     parser.add_argument("--invert-vy", action="store_true", help="đảo chiều đi ngang nếu lắp bánh ngược")
     parser.add_argument("--invert-omega", action="store_true", help="đảo chiều xoay nếu lắp bánh ngược")
+
+    parser.add_argument("--pos-goal", nargs=3, type=float, metavar=("X", "Y", "THETA_DEG"),
+                        help="đi tới điểm đích (m, m, độ)")
+    parser.add_argument("--pos-shape", choices=("square", "circle"),
+                        help="chạy quỹ đạo hình vuông 1 m hoặc đường tròn")
+    parser.add_argument("--pos-relative", action="store_true",
+                        help="mục tiêu --pos-goal tính tương đối theo pose hiện tại")
+    parser.add_argument("--pos-suite", action="store_true",
+                        help="chạy lần lượt 3 điểm đích, hình vuông và đường tròn (in metrics)")
+    parser.add_argument("--pos-kpx", type=positive_float)
+    parser.add_argument("--pos-kpy", type=positive_float)
+    parser.add_argument("--pos-kp-theta", type=positive_float)
+    parser.add_argument("--pos-v-max", type=positive_float)
+    parser.add_argument("--pos-omega-max", type=positive_float)
+    parser.add_argument("--pos-v-min", type=positive_float)
+    parser.add_argument("--pos-omega-min", type=positive_float)
+    parser.add_argument("--pos-a-max", type=positive_float)
+    parser.add_argument("--pos-alpha-max", type=positive_float)
+    parser.add_argument("--pos-eps", type=positive_float)
+    parser.add_argument("--pos-eps-theta-deg", type=positive_float)
+    parser.add_argument("--pos-hold-time", type=positive_float)
+    parser.add_argument("--pos-timeout", type=positive_float)
+    parser.add_argument("--pos-circle-radius", type=positive_float)
+    parser.add_argument("--pos-circle-speed", type=positive_float)
+    parser.add_argument("--pos-csv-dir", help="thư mục lưu CSV vị trí (mặc định thư mục hiện tại)")
     return parser.parse_args()
 
 
-def run_monitor(link):
-    link.set_velocity(0.0, 0.0, 0.0)
+def apply_position_args(config, args):
+    """Áp các cờ --pos-* vào RobotConfig (chỉ ghi giá trị được cung cấp)."""
+    names = (
+        "pos_kpx",
+        "pos_kpy",
+        "pos_kp_theta",
+        "pos_v_max",
+        "pos_omega_max",
+        "pos_v_min",
+        "pos_omega_min",
+        "pos_a_max",
+        "pos_alpha_max",
+        "pos_eps",
+        "pos_eps_theta_deg",
+        "pos_hold_time",
+        "pos_timeout",
+        "pos_circle_radius",
+        "pos_circle_speed",
+        "pos_csv_dir",
+    )
+    for name in names:
+        value = getattr(args, name, None)
+        if value is not None:
+            setattr(config, name, value)
+
+
+def format_position_metrics(metrics):
+    if not metrics:
+        return "state=IDLE"
+    return (
+        "state=%(state)s kind=%(kind)s final_error=%(final_error_m).3f m "
+        "final_angle=%(final_error_deg).1f deg time=%(elapsed_s).2f s "
+        "overshoot=%(overshoot_pct).1f%% rms_circle=%(rms_circle_error_m).3f m csv=%(csv_path)s"
+    ) % metrics
+
+
+def _position_suite():
+    return [
+        ("đi tới (1, 0, 0°)", lambda link: link.start_position_goal(1.0, 0.0, 0.0)),
+        ("đi tới (1, 1, 0°)", lambda link: link.start_position_goal(1.0, 1.0, 0.0)),
+        ("đi tới (0, 0, 90°)", lambda link: link.start_position_goal(0.0, 0.0, 90.0)),
+        ("hình vuông 1 m", lambda link: link.start_position_square(1.0)),
+        ("đường tròn r=0.5 m", lambda link: link.start_position_circle()),
+    ]
+
+
+def run_monitor(link, args=None):
+    link.stop()
     print("Monitor telemetry. Ctrl+C để thoát.")
+    suite = _position_suite() if args is not None and args.pos_suite else None
+    suite_index = 0
+    suite_started = False
+    single_started = False
+    last_finished = link.position_snapshot()["finished_seq"]
     try:
         while True:
             snapshot = link.snapshot()
             telemetry = snapshot["telemetry"]
             pose = snapshot["pose"]
+            position = snapshot.get("position") or link.position_snapshot()
+            if position["finished_seq"] != last_finished:
+                last_finished = position["finished_seq"]
+                print("[VỊ TRÍ] " + format_position_metrics(position["metrics"]))
+                if suite is not None:
+                    suite_started = False
+
+            if suite is not None:
+                if not suite_started and suite_index < len(suite):
+                    name, start = suite[suite_index]
+                    if start(link):
+                        print("[VỊ TRÍ] Bắt đầu: %s" % name)
+                        suite_started = True
+                        suite_index += 1
+                elif suite_index >= len(suite) and not suite_started:
+                    print("[VỊ TRÍ] Đã chạy xong tất cả kịch bản.")
+                    return
+            elif args is not None and not single_started:
+                started = False
+                if args.pos_goal is not None:
+                    started = link.start_position_goal(
+                        args.pos_goal[0],
+                        args.pos_goal[1],
+                        args.pos_goal[2],
+                        args.pos_relative,
+                    )
+                elif args.pos_shape == "square":
+                    started = link.start_position_square()
+                elif args.pos_shape == "circle":
+                    started = link.start_position_circle()
+                if started:
+                    single_started = True
+
             if telemetry is None:
                 print("chưa có telemetry, connected=%s error=%s" % (snapshot["connected"], snapshot["error"]))
             else:
                 age_ms = (snapshot["age_s"] or 0.0) * 1000.0
                 print(
-                    "t=%dms rpm=%s pose=(%.3f, %.3f, %.1fdeg) age=%.0fms"
+                    "t=%dms rpm=%s pose=(%.3f, %.3f, %.1fdeg) pos=%s age=%.0fms"
                     % (
                         telemetry.t_ms,
                         ["%.1f" % value for value in telemetry.rpm_actual],
                         pose.x,
                         pose.y,
                         math.degrees(pose.theta),
+                        position["state"],
                         age_ms,
                     )
                 )
-            time.sleep(0.2)
+            time.sleep(0.1 if suite is not None or single_started else 0.2)
     except KeyboardInterrupt:
         pass
 
@@ -140,7 +255,11 @@ def main():
         transport=transport,
         tcp_host=tcp_host,
         tcp_port=tcp_port,
+        tcp_token=args.tcp_token,
     )
+    apply_position_args(config, args)
+    if args.pos_suite or args.pos_goal is not None or args.pos_shape is not None:
+        args.monitor = True
 
     if args.sim:
         link = SimulatedLink(config)
@@ -152,7 +271,7 @@ def main():
     link.start()
     try:
         if args.monitor:
-            run_monitor(link)
+            run_monitor(link, args)
         else:
             RobotGUI(
                 link,

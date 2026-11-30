@@ -39,3 +39,36 @@ def test_inverse_kinematics_with_configured_geometry_does_not_divide_by_zero():
     config = RobotConfig(wheel_radius_m=0.05, wheelbase_m=0.25, track_width_m=0.20)
     rpms = inverse_kinematics(0.2, 0.0, 0.0, config)
     assert rpms[0] > 0.0
+
+
+def test_parse_args_accepts_position_flags():
+    saved = sys.argv
+    sys.argv = [
+        "main.py",
+        "--pos-goal", "1", "0", "90",
+        "--pos-kp-theta", "4.5",
+        "--pos-eps", "0.02",
+        "--pos-suite",
+    ]
+    try:
+        args = main.parse_args()
+    finally:
+        sys.argv = saved
+    assert args.pos_goal == [1.0, 0.0, 90.0]
+    assert args.pos_kp_theta == 4.5
+    assert args.pos_eps == 0.02
+    assert args.pos_suite is True
+
+
+def test_apply_position_args_updates_config():
+    saved = sys.argv
+    sys.argv = ["main.py", "--pos-kpx", "3.0", "--pos-v-max", "0.4", "--pos-csv-dir", "/tmp/pos"]
+    try:
+        args = main.parse_args()
+    finally:
+        sys.argv = saved
+    config = RobotConfig()
+    main.apply_position_args(config, args)
+    assert config.pos_kpx == 3.0
+    assert config.pos_v_max == 0.4
+    assert config.pos_csv_dir == "/tmp/pos"

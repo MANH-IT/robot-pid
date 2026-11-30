@@ -6,7 +6,7 @@ import threading
 import time
 
 from .kinematics import inverse_kinematics
-from .link import RobotLink
+from .link import SAFETY_NORMAL, RobotLink
 from .protocol import Telemetry
 
 
@@ -17,6 +17,11 @@ class SimulatedLink(RobotLink):
     - Emit telemetry 50 Hz"""
     def __init__(self, config, time_constant_s=0.08, noise_rpm=0.8, seed=1):
         RobotLink.__init__(self, config)
+        self._telemetry = Telemetry(0, [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0])
+        self._telemetry_monotonic = time.monotonic()
+        self._telemetry_seen = True
+        self._motion_latch_active = False
+        self._safety_state = SAFETY_NORMAL
         self.time_constant_s = float(time_constant_s)
         self.noise_rpm = float(noise_rpm)
         self.random = random.Random(seed)
@@ -44,6 +49,9 @@ class SimulatedLink(RobotLink):
             result[index] = float(manual[1]) * self.config.max_wheel_rpm
             return result
         return inverse_kinematics(-velocity[0], -velocity[1], velocity[2], self.config)
+
+    def _position_motion_command_locked(self, vx, vy, omega):
+        return -float(vx), -float(vy), float(omega)
 
     def _loop(self):
         dt = 0.01

@@ -17,6 +17,8 @@ static uint32_t stop_calls;
 static uint32_t pid_calls;
 static uint32_t deadzone_calls;
 static uint32_t manual_calls;
+static uint32_t velocity_calls;
+static uint32_t rpm_calls;
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -26,8 +28,16 @@ static uint32_t manual_calls;
 } while (0)
 
 void control_init(void) { }
-void control_set_velocity(float vx, float vy, float omega) { (void)vx; (void)vy; (void)omega; }
-void control_set_wheel_rpm(const float rpm[MOTOR_COUNT]) { (void)rpm; }
+void control_set_velocity(float vx, float vy, float omega)
+{
+    (void)vx; (void)vy; (void)omega;
+    velocity_calls++;
+}
+void control_set_wheel_rpm(const float rpm[MOTOR_COUNT])
+{
+    (void)rpm;
+    rpm_calls++;
+}
 void control_step(float dt, uint8_t enabled) { (void)dt; (void)enabled; }
 void control_stop(void) { stop_calls++; }
 void control_set_manual(uint8_t index, float duty) { (void)index; (void)duty; manual_calls++; }
@@ -171,6 +181,22 @@ int main(void)
     CHECK(pid_calls == 1u);
     CHECK(deadzone_calls == 1u);
     CHECK(manual_calls == 1u);
+
+    velocity_calls = 0u;
+    rpm_calls = 0u;
+    stop_calls = 0u;
+    feed("STOP\nR,100,100,100,100\nV,1,0,0\n");
+    protocol_process();
+    CHECK(stop_calls == 1u);
+    CHECK(rpm_calls == 0u);
+    CHECK(velocity_calls == 0u);
+
+    stop_calls = 0u;
+    capture_start();
+    feed("stop\nping\n");
+    protocol_process();
+    CHECK(stop_calls == 0u);
+    CHECK(strlen(capture_text()) == 0u);
 
     capture_start();
     protocol_send_telemetry(1000u);

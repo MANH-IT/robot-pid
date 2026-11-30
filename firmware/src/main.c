@@ -47,6 +47,9 @@ int main(void)
     /* Khởi tạo xong state trước, rồi mới bật ngắt EXTI:
      * tránh ISR chạy khi htim/protocol/control chưa sẵn sàng. */
     control_init();
+
+    HAL_GPIO_WritePin(DRV_EN_PORT, DRV_EN_PIN, GPIO_PIN_SET);
+
     protocol_init();
     MX_EXTI_NVIC_Init();
     MX_IWDG_Init();
@@ -254,6 +257,12 @@ static void MX_GPIO_Init(void)
     init.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(LED_PORT, &init);
 
+    init.Pin = DRV_EN_PIN;
+    init.Mode = GPIO_MODE_OUTPUT_PP;
+    init.Pull = GPIO_NOPULL;
+    init.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(DRV_EN_PORT, &init);
+
     /* ENC2 A (PB10, EXTI10) + B (PB11, EXTI11) – giải mã quadrature x4 */
     init.Pin = ENC2_A_PIN;
     init.Mode = GPIO_MODE_IT_RISING_FALLING;
@@ -316,7 +325,7 @@ void HAL_TIM_PWM_MspInit(TIM_HandleTypeDef *htim)
     if (htim->Instance == TIM1) {
         __HAL_RCC_TIM1_CLK_ENABLE();
         __HAL_RCC_GPIOA_CLK_ENABLE();
-        init.Pin = MOTOR1_PWM_PIN | MOTOR2_PWM_PIN | MOTOR3_PWM_PIN | MOTOR4_PWM_PIN;
+        init.Pin = MOTOR2_PWM_PIN | MOTOR2_LPWM_PIN | MOTOR4_LPWM_PIN | MOTOR4_PWM_PIN;
         init.Mode = GPIO_MODE_AF_PP;
         init.Speed = GPIO_SPEED_FREQ_HIGH;
         HAL_GPIO_Init(GPIOA, &init);
@@ -324,11 +333,11 @@ void HAL_TIM_PWM_MspInit(TIM_HandleTypeDef *htim)
         __HAL_RCC_TIM3_CLK_ENABLE();
         __HAL_RCC_GPIOA_CLK_ENABLE();
         __HAL_RCC_GPIOB_CLK_ENABLE();
-        init.Pin = MOTOR1_LPWM_PIN | MOTOR2_LPWM_PIN;
+        init.Pin = MOTOR1_PWM_PIN | MOTOR1_LPWM_PIN;
         init.Mode = GPIO_MODE_AF_PP;
         init.Speed = GPIO_SPEED_FREQ_HIGH;
         HAL_GPIO_Init(GPIOA, &init);
-        init.Pin = MOTOR3_LPWM_PIN | MOTOR4_LPWM_PIN;
+        init.Pin = MOTOR3_PWM_PIN | MOTOR3_LPWM_PIN;
         HAL_GPIO_Init(GPIOB, &init);
     }
 }

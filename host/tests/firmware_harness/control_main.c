@@ -224,6 +224,15 @@ int main(void)
     CHECK(control_fault_reset_is_safe() == 1u);
     CHECK(brake_calls == 0u);
 
+    control_reset_fault();
+    clear_stubs();
+    run_steps(201u, 0u);
+    target[0] = 50.0f; target[1] = 0.0f; target[2] = 0.0f; target[3] = 0.0f;
+    control_set_wheel_rpm(target);
+    control_get_target_rpm(actual);
+    CHECK(actual[0] == 50.0f);
+    control_stop();
+
     printf("CONTROL_HARNESS_OK\n");
     return 0;
 }
