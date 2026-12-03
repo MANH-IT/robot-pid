@@ -78,6 +78,7 @@ uint32_t HAL_GetTick(void);
 uint32_t __get_PRIMASK(void);
 void __disable_irq(void);
 void __enable_irq(void);
+void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pin, uint32_t state);
 uint32_t HAL_GPIO_ReadPin(GPIO_TypeDef *port, uint16_t pin);
 HAL_StatusTypeDef HAL_TIM_Encoder_Start(TIM_HandleTypeDef *htim, uint32_t channel);
 HAL_StatusTypeDef HAL_TIM_PWM_Start(TIM_HandleTypeDef *htim, uint32_t channel);

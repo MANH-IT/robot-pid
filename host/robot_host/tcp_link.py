@@ -91,11 +91,15 @@ class TcpLink(RobotLink):
 
     def _update_telemetry(self, telemetry):
         with self._lock:
-            return self._apply_telemetry(telemetry, self._control_generation)
+            applied = self._apply_telemetry(telemetry, self._control_generation)
+        self.position.flush_csv_async()
+        return applied
 
     def _update_telemetry_for_generation(self, telemetry, generation):
         with self._lock:
-            return self._apply_telemetry(telemetry, generation)
+            applied = self._apply_telemetry(telemetry, generation)
+        self.position.flush_csv_async()
+        return applied
 
     def _peek_command(self):
         with self._lock:

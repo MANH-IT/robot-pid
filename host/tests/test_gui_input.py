@@ -1,5 +1,8 @@
+import tkinter as tk
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from robot_host.gui import RobotGUI
 from robot_host.odometry_map import MapViewport
@@ -42,12 +45,64 @@ def test_key_shortcuts_do_not_drive_robot_from_text_entries():
 
 def test_key_shortcuts_still_work_on_regular_widgets():
     gui = SimpleNamespace(directions=set(), _pulse_stop=lambda **kwargs: None,
-                          _recompute=lambda: None)
+                          _recompute=lambda: None,
+                          link=SimpleNamespace(stop=lambda: None))
     gui._direction_for = lambda event: RobotGUI._direction_for(gui, event)
     RobotGUI._on_key_press(gui, _event("w", "w"))
     assert gui.directions == {"forward"}
     RobotGUI._on_key_release(gui, _event("w", "w"))
     assert gui.directions == set()
+
+
+def test_key_release_sends_immediate_stop_when_no_direction_held():
+    velocities = []
+    stops = []
+    link = SimpleNamespace(
+        operator_set_velocity=lambda vx, vy, omega: velocities.append((vx, vy, omega)),
+        stop=lambda: stops.append(True),
+    )
+    gui = SimpleNamespace(
+        directions=set(),
+        _held_directions=set(),
+        _blocked_directions=set(),
+        speed_var=SimpleNamespace(get=lambda: 1.4),
+        turn_var=SimpleNamespace(get=lambda: 0.0),
+        link=link,
+        _pulse_stop=lambda **kwargs: None,
+    )
+    gui._direction_for = lambda event: RobotGUI._direction_for(gui, event)
+    gui._recompute = RobotGUI._recompute.__get__(gui, RobotGUI)
+
+    RobotGUI._on_key_press(gui, _event("w", "w"))
+    assert velocities[-1] == (1.4, 0.0, 0.0)
+    RobotGUI._on_key_release(gui, _event("w", "w"))
+
+    assert velocities[-1] == (0.0, 0.0, 0.0)
+    assert stops == [True]
+
+
+def test_map_click_and_drag_do_not_command_motion():
+    calls = []
+    link = SimpleNamespace(
+        operator_set_velocity=lambda *args: calls.append(("velocity", args)),
+        set_velocity=lambda *args, **kwargs: calls.append(("velocity", args)),
+        stop=lambda: calls.append(("stop", ())),
+        start_position_goal=lambda *args, **kwargs: calls.append(("goal", args)),
+    )
+    gui = SimpleNamespace(
+        link=link,
+        _map_drag=None,
+        _map_drag_moved=False,
+        _map_set_follow=lambda value: None,
+        _map_view=SimpleNamespace(pan_pixels=lambda dx, dy: None),
+        _map_draw_full=lambda: None,
+    )
+
+    RobotGUI._on_map_press(gui, SimpleNamespace(x=10, y=20))
+    RobotGUI._on_map_drag(gui, SimpleNamespace(x=30, y=20))
+    RobotGUI._on_map_release(gui, SimpleNamespace(x=30, y=20))
+
+    assert calls == []
 
 
 def _focus_gui(mode="velocity", target_velocity=(0.0, 0.0, 0.0), directions=None):
@@ -289,6 +344,28 @@ def test_tick_skips_destroyed_stop_buttons_and_reschedules_once():
     assert gui._closed is False
 
 
+def test_tick_shows_stopped_state_when_stop_is_latched():
+    telemetry = SimpleNamespace(t_ms=1, rpm_actual=[0.0] * 4, rpm_setpoint=[0.0] * 4)
+    gui, _root = _tick_gui(connected=True, fresh=True, telemetry=telemetry)
+    base_snapshot = gui.link.snapshot()
+
+    def snapshot():
+        data = dict(base_snapshot)
+        data["safety_latched"] = True
+        return data
+
+    gui.link.snapshot = snapshot
+    banners = []
+    gui._set_banner = lambda message: banners.append(message)
+    gui._widget_alive = RobotGUI._widget_alive
+    gui._tick = RobotGUI._tick.__get__(gui, RobotGUI)
+
+    RobotGUI._tick(gui)
+
+    assert gui.status_var.value == "ĐÃ DỪNG"
+    assert "ĐÃ DỪNG" in banners[-1]
+
+
 def test_tick_does_not_reschedule_when_closed_or_root_destroyed():
     gui, root = _tick_gui()
     gui._widget_alive = RobotGUI._widget_alive
@@ -404,8 +481,6 @@ def test_unmap_is_edge_triggered_and_map_clears_hidden_state():
         ("Tạm dừng (cửa sổ ẩn)", "warn"),
         ("Tạm dừng (cửa sổ ẩn)", "warn"),
     ]
-import tkinter as tk
-import pytest
 
 
 class _PulseWidget(object):

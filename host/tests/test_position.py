@@ -11,6 +11,7 @@ from robot_host.kinematics import forward_kinematics, inverse_kinematics
 from robot_host.link import SAFETY_NORMAL, RobotLink
 from robot_host.odometry import Pose
 from robot_host.position import (
+    POSITION_SAMPLE_LIMIT,
     SlewLimiter,
     apply_minimum_speed,
     limit_velocity,
@@ -283,7 +284,7 @@ def test_gui_position_actions_and_parameters(tmp_path):
     RobotGUI._apply_position_params(gui)
 
     assert calls == [
-        ("goal", (1.0, 2.0, 30.0, True)),
+        ("goal", (1.0, 2.0, math.radians(30.0), True)),
         ("square", ()),
         ("circle", ()),
         ("cancel", ()),
@@ -295,6 +296,46 @@ def test_gui_position_actions_and_parameters(tmp_path):
     assert config.pos_eps == 0.02
     assert config.pos_eps_theta_deg == 3.0
     assert any("đã áp dụng" in message for message, _ in logs)
+
+
+def test_gui_position_theta_degrees_is_converted_to_radians(tmp_path):
+    gui, _, calls, _ = _gui_for_position(tmp_path)
+    gui.pos_theta_var.set(90.0)
+
+    RobotGUI._position_go(gui)
+
+    assert calls[0][0] == "goal"
+    assert calls[0][1][2] == pytest.approx(math.pi / 2.0)
+
+
+def test_gui_position_buttons_release_motion_latch_first(tmp_path):
+    events = []
+    link = SimpleNamespace(
+        release_motion_latch=lambda: events.append("release") or True,
+        start_position_goal=lambda *args: events.append(("goal", args)) or True,
+        start_position_square=lambda: events.append("square") or True,
+        start_position_circle=lambda: events.append("circle") or True,
+        position_snapshot=lambda: {"position": {}},
+    )
+    gui = SimpleNamespace(
+        config=SimpleNamespace(pos_circle_radius=0.5),
+        link=link,
+        pos_x_var=_Var(1.0),
+        pos_y_var=_Var(0.0),
+        pos_theta_var=_Var(90.0),
+        pos_relative_var=_Var(False),
+        _log=lambda *args, **kwargs: None,
+    )
+    for name in ("_position_number", "_position_go", "_position_square", "_position_circle", "_update_position_panel"):
+        setattr(gui, name, RobotGUI.__dict__[name].__get__(gui, RobotGUI))
+
+    RobotGUI._position_go(gui)
+    RobotGUI._position_square(gui)
+    RobotGUI._position_circle(gui)
+
+    assert events[0] == "release"
+    assert events[1][0] == "goal"
+    assert events[2:] == ["release", "square", "release", "circle"]
 
 
 def test_gui_logs_position_metrics(tmp_path):
@@ -360,6 +401,17 @@ def test_failed_start_after_abort_sends_stop(tmp_path):
     assert link._pending_stop is True
 
 
+def test_release_motion_latch_allows_position_suite_after_stop(tmp_path):
+    link = _fresh_link(tmp_path)
+    link.stop()
+    assert link._motion_latch_active is True
+    assert link.start_position_goal(1.0, 0.0, 0.0) is False
+
+    assert link.release_motion_latch() is True
+    assert link._motion_latch_active is False
+    assert link.start_position_goal(1.0, 0.0, 0.0) is True
+
+
 def test_manual_velocity_aborts_position(tmp_path):
     link = _fresh_link(tmp_path)
     assert link.start_position_goal(1.0, 0.0, 0.0) is True
@@ -410,3 +462,89 @@ def test_focus_out_aborts_position_hold(tmp_path):
     RobotGUI._on_focus_out(gui, object())
 
     assert stops == [True]
+
+
+def test_position_rejects_non_finite_goals():
+    controller = PositionController(_config())
+    assert controller.begin_goal(Pose(), float("nan"), 0.0) is False
+    assert controller.begin_line(Pose(), 1.0, float("inf"), 0.0) is False
+    assert controller.begin_square(Pose(), float("nan")) is False
+    assert controller.begin_circle(Pose(), radius=float("inf")) is False
+    assert not controller.active
+
+
+def test_position_update_rejects_non_finite_pose_and_samples():
+    controller = PositionController(_config())
+    controller.begin_goal(Pose(), 1.0, 0.0, 0.0)
+
+    invalid = controller.update(
+        Pose(float("nan"), 0.0, 0.0), 100, [0.0, 0.0, 0.0, 0.0], 0.02
+    )
+    assert invalid["vx"] == 0.0
+    assert invalid["sample"] is None
+    assert len(controller.samples) == 0
+
+    result = controller.update(
+        Pose(0.5, 0.0, 0.0),
+        110,
+        [float("nan"), float("inf"), float("-inf"), float("nan")],
+        0.02,
+    )
+    assert result["state"] == "RUNNING"
+    assert math.isfinite(result["vx"])
+    sample = result["sample"]
+    for name in ("rpm1_actual", "rpm2_actual", "rpm3_actual", "rpm4_actual"):
+        assert sample[name] == 0.0
+
+
+def test_position_samples_are_bounded():
+    controller = PositionController(_config())
+    for index in range(POSITION_SAMPLE_LIMIT + 5):
+        controller.samples.append({"index": index})
+
+    assert len(controller.samples) == POSITION_SAMPLE_LIMIT
+    assert controller.samples[0]["index"] == 5
+
+
+def test_position_csv_write_is_deferred_until_flush(monkeypatch):
+    controller = PositionController(_config())
+    writes = []
+    monkeypatch.setattr(
+        controller,
+        "_write_csv_snapshot",
+        lambda samples, kind: writes.append((samples, kind)) or "out.csv",
+    )
+    controller.defer_csv = True
+    controller.begin_goal(Pose(0.0, 0.0, 0.0), 1.0, 0.0)
+    controller.abort()
+
+    assert writes == []
+    assert controller._csv_pending is True
+    assert controller.metrics["csv_path"] == ""
+    assert controller.flush_csv() == "out.csv"
+    assert len(writes) == 1
+    assert writes[0][0] == []
+    assert writes[0][1] == "goal"
+    assert controller._csv_pending is False
+    assert controller.metrics["csv_path"] == "out.csv"
+
+
+def test_position_async_csv_uses_finished_snapshot(monkeypatch):
+    controller = PositionController(_config())
+    payloads = []
+    monkeypatch.setattr(
+        controller,
+        "_write_csv_snapshot",
+        lambda samples, kind: payloads.append((len(samples), kind)) or "async.csv",
+    )
+    controller.defer_csv = True
+    controller.begin_goal(Pose(0.0, 0.0, 0.0), 1.0, 0.0)
+    controller.samples.append({"x": 0.0, "y": 0.0, "xd": 1.0, "yd": 0.0})
+    controller.abort()
+
+    worker = controller.flush_csv_async()
+    controller.begin_goal(Pose(0.0, 0.0, 0.0), 2.0, 0.0)
+    worker.join(1.0)
+
+    assert payloads == [(1, "goal")]
+    assert controller.csv_path is None

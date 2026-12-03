@@ -22,7 +22,7 @@
 │  - EXTI10/11 + EXTI8/9 giải mã x4 cho bánh 2 & 4            │
 │  - Đo RPM mỗi 10 ms                                         │
 │  - 4 PID độc lập, anti-windup, derivative-on-measurement   │
-│  - RPWM (TIM1) + LPWM (TIM3) 20 kHz — 8 kênh cho BTS7960      │
+│  - RPWM/LPWM 20 kHz: M1/M3 TIM3, M2/M4 TIM1 — 8 kênh BTS7960  │
 │  - STOP/FRST/timeout/fault → PWM 0 (dừng điều khiển)           │
 │  - Timeout 500 ms → PWM 0, reset PID                        │
 └──────────────────────────────┬─────────────────────────────┘
@@ -41,10 +41,10 @@ ESP8266 giữ nguyên framing TCP/UART theo dòng `\n`, nhưng chỉ chuyển ti
 3. ESP8266 chuyển nguyên văn byte xuống UART2; STM32 nhận UART ngắt từng byte, parser dòng lệnh, cập nhật setpoint.
 4. Mỗi 10 ms: đọc delta encoder, tính RPM thực, chạy 4 PID, xuất RPWM/LPWM.
 5. Mỗi 40 ms: gửi `T,...` gồm RPM thực và RPM đặt.
-6. Khi latch fault đổi, STM32 gửi `F,<code>,<mask>`; host/GUI hiện banner tương ứng.
+6. Khi latch fault đổi (và lặp mỗi 1 giây khi fault còn active), STM32 gửi `F,<code>,<mask>`; host/GUI hiện banner tương ứng. Tràn RX/line được báo bằng `O,<rx_dropped>,<line_overflow>`.
 7. Host parse telemetry, cập nhật đồ thị và odometry.
 8. Nếu quá 500 ms không có lệnh hợp lệ, STM32 dừng động cơ.
-9. Lệnh `STOP`, timeout 500 ms hoặc fault feedback encoder đưa PWM về 0 và reset trạng thái điều khiển. `FRST` chỉ clear latch khi manual tắt và cả 4 setpoint RPM bằng 0, trả `F,0,0` hoặc `FRST,ERR,...`. Đây là dừng điều khiển, **không phải cắt nguồn động cơ**. Robot hiện chưa có E-STOP vật lý; PC0 chỉ dự phòng.
+9. Lệnh `STOP`, timeout 500 ms hoặc fault (`FAULT_ENCODER_FEEDBACK` / `FAULT_RUNAWAY`) đưa PWM về 0, reset PID/setpoint và **chốt dừng** cho tới lệnh chuyển động mới khác 0. `FRST` chỉ clear latch khi manual tắt, cả 4 setpoint RPM bằng 0 và cả 4 bánh đã đứng yên, trả `F,0,0` hoặc `FRST,ERR,...`. Đây là dừng điều khiển, **không phải cắt nguồn động cơ**. Robot hiện chưa có E-STOP vật lý; PC0 chỉ dự phòng.
 
 ## 3. Động học nghịch Mecanum
 
@@ -108,12 +108,16 @@ Thông số mặc định trong `robot_config.h` chỉ để khởi động: `Kp
 
 - Timer clock mặc định 64 MHz (HSI/2 × PLL16), `PSC = 0`, `ARR = 3199` → 20 kHz. Nếu build `-DROBOT_SYSCLK_HZ=72000000u` (HSE 8 MHz × 9), `ARR` tự động thành 3599 để vẫn ra 20 kHz.
 - **BTS7960 (IBT-2):** mỗi bánh cần 2 kênh PWM riêng (RPWM và LPWM). Firmware hiện tại xuất **8 kênh**:
-  - RPWM bánh 1–4: PA8, PA9, PA10, PA11 (TIM1_CH1–CH4)
-  - LPWM bánh 1–4: PA6, PA7, PB0, PB1 (TIM3_CH1–CH4)
+  - M1 (FL): RPWM PA6 (TIM3_CH1), LPWM PA7 (TIM3_CH2)
+  - M2 (FR): RPWM PA8 (TIM1_CH1), LPWM PA9 (TIM1_CH2)
+  - M3 (RL): RPWM PB0 (TIM3_CH3), LPWM PB1 (TIM3_CH4)
+  - M4 (RR): RPWM PA10 (TIM1_CH3), LPWM PA11 (TIM1_CH4)
+- `DRV_EN` (PA5, active high): firmware kéo thấp khi STOP chốt/timeout/fault, kéo cao lại khi chốt được mở hợp lệ.
 - Tiến: `RPWM = duty`, `LPWM = 0`.
 - Lùi: `RPWM = 0`, `LPWM = |duty|`.
 - Dừng/coast: `RPWM = 0`, `LPWM = 0`.
 - `motor_brake_all()`: `RPWM = LPWM = 100%` — **phanh tích cực** đúng chuẩn BTS7960.
+- Nạp qua ROM bootloader USART1 dùng PA9/PA10; PA9 là LPWM M2 (FR), PA10 là RPWM M4 (RR) nên phải ngắt 12 V động cơ và rút hai dây này trước khi nạp.
 - Encoder bánh 2 dùng giải mã mềm EXTI10/PB10 + EXTI11/PB11 (x4). PC0 là **RESERVED / NOT CONNECTED**, không dùng cho E-STOP hay chức năng khác.
 
 > **Tương thích:** firmware hiện tương thích trực tiếp 4 × BTS7960 RPWM/LPWM. Không nối cấp nguồn 12 V vào chân logic RPWM/LPWM/EN của module.
@@ -121,9 +125,9 @@ Thông số mặc định trong `robot_config.h` chỉ để khởi động: `Kp
 ## 7. Dừng điều khiển (không phải E-STOP phần cứng)
 
 - Robot hiện **không có nút E-STOP vật lý**. PC0 được đánh dấu `RESERVED / NOT CONNECTED`; firmware không cấu hình GPIO/EXTI cho chân này, không có boot check và không có cờ chốt dừng.
-- Lệnh `STOP` từ host gọi `control_stop()` → `halt_all()`: PWM 4 bánh = 0, setpoint = 0, PID reset, chế độ manual tắt. `STOP` **không xóa fault latch**.
+- Lệnh `STOP` từ host gọi `control_stop()` → `halt_all()`: PWM 4 bánh = 0, setpoint = 0, PID reset, chế độ manual tắt, **stop latch bật**. Mọi chu kỳ sau chỉ `motor_stop_all()`, không chạy PID; `R/V` có giá trị khác 0 hoặc `M` có duty khác 0 mới mở. Host gửi `STOP` lặp 50 Hz và GUI hiện "ĐÃ DỪNG". `STOP` **không xóa fault latch**.
 - Timeout 500 ms gọi cùng đường dừng khi không nhận lệnh hợp lệ.
-- Fault feedback encoder (`ENCODER_NO_FEEDBACK_MS`) gọi `halt_all()`, lưu `FAULT_ENCODER_FEEDBACK` và mask bánh; giữ dừng cho tới lệnh `FRST` hợp lệ. RPM 0, `STOP`, timeout và manual đều không clear fault. `FRST` bị từ chối với `FRST,ERR,UNSAFE` nếu còn setpoint/manual, encoder còn signal-fault hoặc chưa có xung encoder mới trong cửa sổ 2 giây sau fault/reset, và không mark_alive khi lỗi.
+- Fault feedback encoder (`ENCODER_NO_FEEDBACK_MS`) gọi `halt_all()`, lưu `FAULT_ENCODER_FEEDBACK` (code 1) và mask bánh. `FAULT_RUNAWAY` (code 2) chốt khi RPM ngược dấu duty > 0,3 hoặc target = 0 mà RPM > 50, liên tục 300 ms (`RUNAWAY_CONFIRM_MS`). Giữ dừng cho tới lệnh `FRST` hợp lệ. RPM 0, `STOP`, timeout và manual đều không clear fault. `FRST` bị từ chối với `FRST,ERR,UNSAFE` nếu còn setpoint/manual, bánh chưa đứng yên (`|RPM| > 2`), encoder còn signal-fault hoặc chưa có xung encoder mới trong cửa sổ 2 giây sau fault/reset, và không mark_alive khi lỗi.
 - Các cơ chế trên chỉ dừng điều khiển; chúng **không ngắt nguồn 12 V động cơ**. Muốn dừng khẩn cấp thực sự cần mạch cắt công suất độc lập với firmware.
 
 ## 8. Odometry

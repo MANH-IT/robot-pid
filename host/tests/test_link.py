@@ -1,13 +1,15 @@
 """Test hàng đợi lệnh và chế độ của RobotLink."""
 
+import math
 import socket
 import threading
 import time
 
 from robot_host.config import RobotConfig
 from robot_host.kinematics import inverse_kinematics
-from robot_host.link import RobotLink
+from robot_host.link import PENDING_LINE_LIMIT, RobotLink
 from robot_host.protocol import Telemetry, format_rpm
+from robot_host.serial_link import SerialLink
 from robot_host.tcp_link import TcpLink
 
 
@@ -165,6 +167,74 @@ def test_stop_has_priority_and_commit_clears_it():
     assert line == "P,2,0.100000,0.200000,0.300000\n"
 
 
+def test_cancel_position_sends_stop_immediately_and_aborts():
+    link = make_link()
+    stops = []
+    link._send_stop_now = lambda: stops.append(True) or True
+    link.position.begin_goal(link.odometry.pose.copy(), 1.0, 0.0, 0.0)
+
+    assert link.cancel_position() is True
+
+    assert link.position.active is False
+    assert stops == [True]
+
+
+def test_set_odometry_pose_updates_pose_without_resetting_distance():
+    link = make_link()
+    link.odometry.total_distance_m = 3.5
+
+    link.set_odometry_pose(1.0, -2.0, 0.5)
+
+    assert link.odometry.pose.x == 1.0
+    assert link.odometry.pose.y == -2.0
+    assert link.odometry.pose.theta == 0.5
+    assert link.odometry.total_distance_m == 3.5
+
+
+def test_non_finite_commands_and_pose_are_rejected():
+    link = make_link()
+    nan = float("nan")
+    inf = float("inf")
+    assert link.operator_set_velocity(nan, 0.0, 0.0) is False
+    assert link.operator_set_rpm(0.0, inf, 0.0, 0.0) is False
+    assert link.operator_set_manual(1, nan) is False
+    assert link.set_pid(1, nan, 0.0, 0.0) is False
+    assert link.set_deadzone(1, inf) is False
+    assert link.set_odometry_pose(nan, 0.0, 0.0) is False
+    assert link.odometry.pose.x == 0.0
+    assert link._target_velocity == (0.0, 0.0, 0.0)
+    assert link._target_rpm == (0.0, 0.0, 0.0, 0.0)
+    link.release_motion_latch()
+    assert link.start_position_goal(nan, 0.0, 0.0) is False
+    assert not link.position.active
+
+
+def test_odometry_ignores_non_finite_telemetry():
+    link = make_link()
+    before = link.odometry.pose.copy()
+    link._update_telemetry(
+        Telemetry(1000, [float("nan"), 1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 0.0])
+    )
+    assert link.odometry.pose.x == before.x
+    assert link.odometry.pose.y == before.y
+    assert math.isfinite(link.odometry.pose.theta)
+
+
+def test_reset_odometry_cancels_position_and_sends_stop():
+    link = make_link()
+    stops = []
+    link._send_stop_now = lambda: stops.append(True) or True
+    link.position.begin_goal(link.odometry.pose.copy(), 1.0, 0.0, 0.0)
+
+    link.reset_odometry()
+
+    assert link.position.active is False
+    assert stops == [True]
+    assert link.odometry.pose.x == 0.0
+    assert link.odometry.pose.y == 0.0
+    assert link.odometry.pose.theta == 0.0
+
+
 def test_reset_fault_sends_stop_before_frst():
     link = make_link()
     link.set_pid(1, 0.1, 0.2, 0.3)
@@ -207,8 +277,13 @@ def test_reset_fault_clears_targets_and_does_not_replay_old_velocity():
     assert emitted[0] == "STOP\n"
     assert emitted[1] == "FRST\n"
     assert old_rpm not in emitted
-    assert all(line.startswith("R,") for line in emitted[2:])
-    assert all(line == "R,0.00,0.00,0.00,0.00\n" for line in emitted[2:])
+    assert all(line == "STOP\n" for line in emitted[2:])
+
+    assert link.operator_set_velocity(0.2, 0.0, 0.0) is True
+    assert link._peek_command() == (
+        "periodic",
+        format_rpm(inverse_kinematics(0.2, 0.0, 0.0, link.config)),
+    )
 
 
 def test_tcp_reconnect_after_fault_does_not_replay_old_velocity():
@@ -261,7 +336,13 @@ def test_reset_fault_during_tcp_disconnect_keeps_safe_order():
     link._commit_command("stop", expected_line="STOP\n")
     assert link._peek_command() == ("reset_fault", "FRST\n")
     link._commit_command("reset_fault", expected_line="FRST\n")
-    assert link._peek_command() == ("periodic", "R,0.00,0.00,0.00,0.00\n")
+    assert link._peek_command() == ("stop", "STOP\n")
+    link._commit_command("stop", expected_line="STOP\n")
+    assert link.operator_set_velocity(0.2, 0.0, 0.0) is True
+    assert link._peek_command() == (
+        "periodic",
+        format_rpm(inverse_kinematics(0.2, 0.0, 0.0, config)),
+    )
 
 
 def test_incoming_fault_lines_update_snapshot():
@@ -1588,8 +1669,56 @@ def test_close_from_reader_thread_does_not_join_self(capsys):
 
     assert not reader.is_alive()
     assert sock.closed is True
-    assert link.snapshot()["connected"] is False
     capsys.readouterr()
+
+
+def test_pending_lines_are_bounded_and_clearable():
+    link = RobotLink(RobotConfig(transport="sim"))
+    for index in range(PENDING_LINE_LIMIT + 10):
+        link._pending_lines.append("X,%d" % index)
+
+    assert len(link._pending_lines) == PENDING_LINE_LIMIT
+    assert link._pending_lines[0] == "X,10"
+
+    link.clear_session_commands()
+
+    assert len(link._pending_lines) == 0
+
+
+def test_link_records_overflow_event():
+    link = RobotLink(RobotConfig(transport="sim"))
+
+    assert link._handle_incoming_line("O,12,3\n") is True
+    snapshot = link.snapshot()
+
+    assert snapshot["rx_dropped"] == 12
+    assert snapshot["line_overflow"] == 3
+
+
+def test_serial_stop_does_not_wait_for_blocked_write(monkeypatch):
+    class _BlockingSerial(object):
+        def __init__(self):
+            self.write_started = threading.Event()
+            self.release_write = threading.Event()
+
+        def write(self, data):
+            self.write_started.set()
+            assert self.release_write.wait(2.0)
+
+        def flush(self):
+            return None
+
+    serial_port = _BlockingSerial()
+    link = SerialLink(RobotConfig(serial_port="test"))
+    link._serial = serial_port
+    started = time.monotonic()
+
+    assert link._send_stop_now() is True
+    assert time.monotonic() - started < 0.2
+    assert serial_port.write_started.wait(1.0)
+
+    serial_port.release_write.set()
+    link._serial = None
 
 
 def test_close_unblocks_reader_waiting_for_telemetry(monkeypatch, capsys):

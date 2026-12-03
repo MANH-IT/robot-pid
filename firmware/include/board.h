@@ -7,7 +7,7 @@
  * BOARD.H – PINMAP DUY NHẤT CHO ROBOT MECANUM 4 BÁNH
  * M1 = FL, M2 = FR, M3 = RL, M4 = RR.
  * - Encoder: M1/M3 dùng TIM2/TIM4 (x4); M2/M4 dùng EXTI A+B (x4).
- * - Motor: RPWM TIM1_CH1..CH4 + LPWM TIM3_CH1..CH4, 20 kHz (BTS7960).
+ * - Motor: M1/M3 dùng TIM3, M2/M4 dùng TIM1 (RPWM/LPWM), 20 kHz (BTS7960).
  * - UART: USART2 PA2/PA3, 230400 8N1.
  * - PC0: RESERVED / NOT CONNECTED (không có nút E-STOP vật lý trên robot).
  * - LED: PC13 (onboard, active low).

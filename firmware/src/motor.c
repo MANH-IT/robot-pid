@@ -72,9 +72,16 @@ static void reset_state(MotorState *state, float applied, uint32_t now)
     state->reversing = 0u;
 }
 
+void motor_driver_enable(uint8_t enabled)
+{
+    HAL_GPIO_WritePin(DRV_EN_PORT, DRV_EN_PIN, enabled ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}
+
 void motor_init(void)
 {
     uint8_t i;
+
+    motor_driver_enable(0u);
 
     for (i = 0u; i < MOTOR_COUNT; i++) {
         HAL_TIM_PWM_Start(channels[i].rpwm_timer, channels[i].rpwm_channel);
@@ -149,6 +156,14 @@ void motor_set(uint8_t index, float command)
     }
 
     write_duty(index, state->applied);
+}
+
+float motor_get_applied_duty(uint8_t index)
+{
+    if (index >= MOTOR_COUNT) {
+        return 0.0f;
+    }
+    return motor_state[index].applied;
 }
 
 /* Dừng chủ động: RPWM = LPWM = 0. Reset state để không ramp lại duty cũ. */

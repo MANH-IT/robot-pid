@@ -212,7 +212,10 @@ def _input_gui(directions=None, held=None, blocked=None):
     recomputes = []
     logs = []
     velocities = []
-    link = SimpleNamespace(operator_set_velocity=lambda *values: velocities.append(values))
+    link = SimpleNamespace(
+        operator_set_velocity=lambda *values: velocities.append(values),
+        stop=lambda: None,
+    )
     gui = SimpleNamespace(
         directions=set() if directions is None else set(directions),
         _held_directions=set() if held is None else set(held),
@@ -238,6 +241,24 @@ def _input_gui(directions=None, held=None, blocked=None):
     gui._software_stop = RobotGUI._software_stop.__get__(gui, RobotGUI)
     gui._velocities = velocities
     return gui, recomputes
+
+
+def test_reset_fault_blocks_held_directions():
+    resets = []
+    gui = SimpleNamespace(
+        directions={"forward"},
+        _held_directions={"forward"},
+        _blocked_directions=set(),
+        _pulse_stop=lambda **kwargs: None,
+        link=SimpleNamespace(reset_fault=lambda: resets.append(True)),
+        _log=lambda message, level: None,
+    )
+
+    RobotGUI._reset_fault(gui)
+
+    assert resets == [True]
+    assert gui.directions == set()
+    assert gui._blocked_directions == {"forward"}
 
 
 def test_gui_held_key_auto_repeat_does_not_resume_latch():

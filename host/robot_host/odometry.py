@@ -44,17 +44,42 @@ class Odometry(object):
         self.last_vy = 0.0
         self.last_omega = 0.0
 
+    def set_pose(self, x, y, theta=0.0):
+        """Đặt lại pose hiện tại mà không xóa quãng đường đã đi."""
+        try:
+            values = (float(x), float(y), float(theta))
+        except (TypeError, ValueError):
+            return False
+        if not all(math.isfinite(value) for value in values):
+            return False
+        self.pose = Pose(*values)
+        self.last_t_ms = None
+        self.last_vx = 0.0
+        self.last_vy = 0.0
+        self.last_omega = 0.0
+        return True
+
     def update(self, rpm_actual, t_ms):
         """Cập nhật odometry từ RPM thực tế:
         - rpm_actual: list 4 RPM [FL, FR, RL, RR]
         - t_ms: timestamp từ telemetry (ms)
         Trả về pose hiện tại"""
+        try:
+            rpm_values = tuple(float(value) for value in rpm_actual)
+            stamp = float(t_ms)
+        except (TypeError, ValueError):
+            return self.pose
+        if len(rpm_values) < 4 or not math.isfinite(stamp):
+            return self.pose
+        if not all(math.isfinite(value) for value in rpm_values[:4]):
+            return self.pose
+        rpm_actual = rpm_values[:4]
         if self.last_t_ms is None:
-            self.last_t_ms = int(t_ms)
+            self.last_t_ms = int(stamp)
             return self.pose
 
-        dt = (int(t_ms) - self.last_t_ms) / 1000.0
-        self.last_t_ms = int(t_ms)
+        dt = (int(stamp) - self.last_t_ms) / 1000.0
+        self.last_t_ms = int(stamp)
         if dt <= 0.0 or dt > 1.0:
             return self.pose
 

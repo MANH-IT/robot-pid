@@ -10,6 +10,8 @@ from robot_host.config import RobotConfig
 from robot_host.discovery import discover
 from robot_host.gui import RobotGUI
 from robot_host.serial_link import SerialLink
+from robot_host.sign_check import describe as describe_sign_check
+from robot_host.sign_check import summarize as summarize_sign_check
 from robot_host.sim_link import SimulatedLink
 from robot_host.tcp_link import TcpLink
 
@@ -71,8 +73,12 @@ def parse_args():
                         help="chạy quỹ đạo hình vuông 1 m hoặc đường tròn")
     parser.add_argument("--pos-relative", action="store_true",
                         help="mục tiêu --pos-goal tính tương đối theo pose hiện tại")
+    parser.add_argument("--init-pose", nargs=3, type=float, metavar=("X", "Y", "THETA_DEG"),
+                        help="đặt pose odometry ban đầu/HOME (m, m, độ)")
     parser.add_argument("--pos-suite", action="store_true",
                         help="chạy lần lượt 3 điểm đích, hình vuông và đường tròn (in metrics)")
+    parser.add_argument("--sign-check", type=int, choices=(1, 2, 3, 4), metavar="WHEEL",
+                        help="kiểm tra dấu encoder một bánh bằng PWM thủ công")
     parser.add_argument("--pos-kpx", type=positive_float)
     parser.add_argument("--pos-kpy", type=positive_float)
     parser.add_argument("--pos-kp-theta", type=positive_float)
@@ -132,9 +138,10 @@ def _position_suite():
     return [
         ("đi tới (1, 0, 0°)", lambda link: link.start_position_goal(1.0, 0.0, 0.0)),
         ("đi tới (1, 1, 0°)", lambda link: link.start_position_goal(1.0, 1.0, 0.0)),
-        ("đi tới (0, 0, 90°)", lambda link: link.start_position_goal(0.0, 0.0, 90.0)),
+        ("đi tới (0, 0, 90°)", lambda link: link.start_position_goal(0.0, 0.0, math.radians(90.0))),
         ("hình vuông 1 m", lambda link: link.start_position_square(1.0)),
         ("đường tròn r=0.5 m", lambda link: link.start_position_circle()),
+        ("về HOME (0, 0, 0°)", lambda link: link.start_position_goal(0.0, 0.0, 0.0)),
     ]
 
 
@@ -154,6 +161,8 @@ def run_monitor(link, args=None):
             position = snapshot.get("position") or link.position_snapshot()
             if position["finished_seq"] != last_finished:
                 last_finished = position["finished_seq"]
+                link.position.wait_csv(1.0)
+                position = link.position_snapshot()
                 print("[VỊ TRÍ] " + format_position_metrics(position["metrics"]))
                 if suite is not None:
                     suite_started = False
@@ -161,7 +170,7 @@ def run_monitor(link, args=None):
             if suite is not None:
                 if not suite_started and suite_index < len(suite):
                     name, start = suite[suite_index]
-                    if start(link):
+                    if link.release_motion_latch() and start(link):
                         print("[VỊ TRÍ] Bắt đầu: %s" % name)
                         suite_started = True
                         suite_index += 1
@@ -170,11 +179,12 @@ def run_monitor(link, args=None):
                     return
             elif args is not None and not single_started:
                 started = False
+                link.release_motion_latch()
                 if args.pos_goal is not None:
                     started = link.start_position_goal(
                         args.pos_goal[0],
                         args.pos_goal[1],
-                        args.pos_goal[2],
+                        math.radians(args.pos_goal[2]),
                         args.pos_relative,
                     )
                 elif args.pos_shape == "square":
@@ -203,6 +213,33 @@ def run_monitor(link, args=None):
             time.sleep(0.1 if suite is not None or single_started else 0.2)
     except KeyboardInterrupt:
         pass
+
+
+def run_sign_check(link, wheel, duration=1.5, duty=0.15):
+    link.stop()
+    deadline = time.monotonic() + 5.0
+    while not link.telemetry_fresh() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if not link.telemetry_fresh():
+        print("Kiểm tra dấu: chưa có telemetry")
+        return 2
+    link.release_motion_latch()
+    if not link.operator_set_manual(wheel, duty):
+        link.stop()
+        print("Kiểm tra dấu: không gửi được lệnh PWM")
+        return 2
+    print("Kiểm tra dấu B%d: duty %.3f trong %.1f s..." % (wheel, duty, duration))
+    samples = []
+    started = time.monotonic()
+    while time.monotonic() - started < duration:
+        telemetry = link.snapshot().get("telemetry")
+        if telemetry is not None:
+            samples.append(telemetry.rpm_actual[wheel - 1])
+        time.sleep(0.05)
+    link.stop()
+    result = summarize_sign_check(wheel, duty, samples)
+    print(describe_sign_check(result))
+    return 0 if result["matches"] else 1
 
 
 def parse_tcp_endpoint(value):
@@ -260,8 +297,11 @@ def main():
     apply_position_args(config, args)
     if args.pos_suite or args.pos_goal is not None or args.pos_shape is not None:
         args.monitor = True
+    if args.sign_check is not None:
+        args.monitor = True
 
     if args.sim:
+        config.telemetry_timeout_s = max(config.telemetry_timeout_s, 2.0)
         link = SimulatedLink(config)
     elif transport == "tcp":
         link = TcpLink(config)
@@ -270,7 +310,15 @@ def main():
 
     link.start()
     try:
-        if args.monitor:
+        if args.init_pose is not None:
+            link.set_odometry_pose(
+                args.init_pose[0],
+                args.init_pose[1],
+                math.radians(args.init_pose[2]),
+            )
+        if args.sign_check is not None:
+            raise SystemExit(run_sign_check(link, args.sign_check))
+        elif args.monitor:
             run_monitor(link, args)
         else:
             RobotGUI(

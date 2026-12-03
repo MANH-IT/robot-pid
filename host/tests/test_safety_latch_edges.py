@@ -322,6 +322,26 @@ def test_gui_manual_apply_uses_operator_api():
     assert calls == [((2, 0.6), {})]
 
 
+def test_gui_manual_apply_rejects_non_finite_duty():
+    calls = []
+    logs = []
+    link = SimpleNamespace(
+        operator_set_manual=lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    gui = SimpleNamespace(
+        manual_index_var=_Var("2"),
+        manual_duty_var=_Var("nan"),
+        link=link,
+        _pulse_stop=lambda **kwargs: None,
+        _log=lambda message, level: logs.append(level),
+    )
+
+    RobotGUI._apply_manual(gui)
+
+    assert calls == []
+    assert logs == ["error"]
+
+
 def test_serial_link_uses_shared_latch_and_fake_serial_writer_sends_stop():
     link = SerialLink(RobotConfig())
     link._update_telemetry(_telemetry())
@@ -369,6 +389,31 @@ def test_serial_stop_is_sent_and_flushed_immediately():
     assert link._pending_stop is False
 
 
+def test_serial_writer_replaces_command_invalidated_before_send():
+    link = SerialLink(RobotConfig())
+    link._update_telemetry(_telemetry())
+    link.operator_set_velocity(0.4, 0.0, 0.0)
+    stale_line = format_rpm(inverse_kinematics(0.4, 0.0, 0.0, link.config))
+    serial = _FakeSerial()
+    link._serial = serial
+    link._set_connected(True, "")
+
+    def peek_then_stop():
+        link.stop()
+        return "periodic", stale_line
+
+    link._peek_command = peek_then_stop
+    thread = threading.Thread(target=link._writer_loop, daemon=True)
+    thread.start()
+    assert serial.write_started.wait(2.0)
+    link._stop_event.set()
+    thread.join(2.0)
+
+    assert not thread.is_alive()
+    assert stale_line.encode("ascii") not in serial.writes
+    assert serial.writes[-1] == b"STOP\n"
+
+
 def test_serial_clears_buffers_when_connecting(monkeypatch):
     import serial as pyserial
 
@@ -388,3 +433,54 @@ def test_serial_clears_buffers_when_connecting(monkeypatch):
 
 def test_host_default_baud_matches_firmware():
     assert RobotConfig().baudrate == 230400
+
+
+def test_stop_latches_repeated_stop_until_new_nonzero_motion():
+    link = _fresh_link()
+    link.operator_set_velocity(0.4, 0.0, 0.0)
+    assert link._peek_command()[0] == "periodic"
+
+    link.stop()
+    assert link.snapshot()["safety_latched"] is True
+    stale_motion = format_rpm(inverse_kinematics(0.4, 0.0, 0.0, link.config))
+    lines = [line for _kind, line in _peek_commits(link, 5)]
+    assert lines == ["STOP\n"] * 5
+    assert stale_motion not in lines
+
+    assert link.operator_set_velocity(0.3, 0.0, 0.0) is True
+    assert link._peek_command() == (
+        "periodic",
+        format_rpm(inverse_kinematics(0.3, 0.0, 0.0, link.config)),
+    )
+
+
+def test_zero_motion_command_does_not_release_stop_latch():
+    link = _fresh_link()
+    link.operator_set_velocity(0.4, 0.0, 0.0)
+    link.stop()
+    _peek_commits(link, 1)
+
+    link.operator_set_velocity(0.0, 0.0, 0.0)
+    link.operator_set_rpm(0.0, 0.0, 0.0, 0.0)
+    link.operator_set_manual(1, 0.0)
+    assert _peek_commits(link, 3) == [("stop", "STOP\n")] * 3
+
+
+def test_space_key_uses_the_same_software_stop_as_button():
+    stops = []
+    gui = SimpleNamespace(
+        directions={"forward"},
+        _held_directions=set(),
+        _blocked_directions=set(),
+        link=SimpleNamespace(stop=lambda: stops.append(True)),
+        _pulse_stop=lambda **kwargs: None,
+        _log=lambda message, level: None,
+    )
+    gui._direction_for = lambda event: RobotGUI._direction_for(gui, event)
+    gui._recompute = lambda: None
+    gui._software_stop = RobotGUI._software_stop.__get__(gui, RobotGUI)
+
+    RobotGUI._on_key_press(gui, SimpleNamespace(keysym="space", widget=None))
+
+    assert stops == [True]
+    assert gui.directions == set()

@@ -147,7 +147,7 @@ Kiểm tra: 15 A > 9,4 A đỉnh và ≤ ampacity 14 AWG (15 A); dòng định m
 
 ### 4.2 Bus 12 V → driver cầu H → động cơ
 
-Firmware điều khiển mỗi bánh bằng **RPWM + LPWM** (8 kênh) — tương thích trực tiếp BTS7960. `motor.c` xuất TIM1 (RPWM) và TIM3 (LPWM) 20 kHz; dừng = cả hai = 0; `motor_brake_all()` = cả hai 100% (phanh tích cực, **không được gọi** bởi STOP/timeout/fault). Đổi chiều luôn đưa duty về 0 trong 5 ms rồi tăng lại theo slew rate; duty bị kẹp bởi `MOTOR_DUTY_LIMIT`. Firmware **không điều khiển R_EN/L_EN** — phải nối cố định lên mức active theo module (thường 5 V), nếu không động cơ sẽ không chạy dù PWM đúng. Khi MCU reset/boot hoặc mất nguồn logic, chân EN/PWM không được firmware đảm bảo; cần điện trở kéo mức phần cứng và phải đo mức thực tế trước khi vận hành.
+Firmware điều khiển mỗi bánh bằng **RPWM + LPWM** (8 kênh) — tương thích trực tiếp BTS7960. M1/M3 dùng TIM3, M2/M4 dùng TIM1, đều 20 kHz; dừng = cả hai = 0; `motor_brake_all()` = cả hai 100% (phanh tích cực, **không được gọi** bởi STOP/timeout/fault). Đổi chiều luôn đưa duty về 0 trong 5 ms rồi tăng lại theo slew rate; duty bị kẹp bởi `MOTOR_DUTY_LIMIT`. Firmware điều khiển **DRV_EN (PA5, active high)**: kéo thấp khi STOP chốt/timeout/fault và kéo cao lại khi chốt được mở hợp lệ. Các chân R_EN/L_EN riêng của từng module BTS7960 vẫn phải nối cố định mức active (thường 5 V). Khi MCU reset/boot hoặc mất nguồn logic, cần điện trở kéo mức phần cứng và phải đo mức thực tế trước khi vận hành.
 
 | Driver | Nối |
 |---|---|
@@ -156,20 +156,21 @@ Firmware điều khiển mỗi bánh bằng **RPWM + LPWM** (8 kênh) — tươn
 | VCC (logic) | 5 V logic (nếu module yêu cầu) |
 | GND (logic) | Logic GND |
 | EN (nếu có) | 5 V (qua 10 kΩ hoặc nối thẳng) — **phải BẬT** để motor chạy |
-| RPWM | PA8 / PA9 / PA10 / PA11 (TIM1_CH1–CH4) |
-| LPWM | PA6 / PA7 / PB0 / PB1 (TIM3_CH1–CH4) |
+| DRV_EN chung (nếu dùng) | PA5, active high; firmware kéo thấp khi STOP/timeout/fault |
+| RPWM M1/M2/M3/M4 | PA6 / PA8 / PB0 / PA10 (TIM3_CH1, TIM1_CH1, TIM3_CH3, TIM1_CH3) |
+| LPWM M1/M2/M3/M4 | PA7 / PA9 / PB1 / PA11 (TIM3_CH2, TIM1_CH2, TIM3_CH4, TIM1_CH4) |
 | M+ / M− | Hai cực động cơ |
 
 Bảng ghép bánh và encoder:
 
 | Bánh | RPWM | LPWM | Encoder A | Encoder B |
 |---|---|---|---|---|
-| 1 – FL (trước-trái) | PA8 (TIM1_CH1) | PA6 (TIM3_CH1) | PA0 (TIM2_CH1) | PA1 (TIM2_CH2) |
-| 2 – FR (trước-phải) | PA9 (TIM1_CH2) | PA7 (TIM3_CH2) | PB10 (EXTI10) | PB11 (GPIO input) |
-| 3 – RL (sau-trái) | PA10 (TIM1_CH3) | PB0 (TIM3_CH3) | PB6 (TIM4_CH1) | PB7 (TIM4_CH2) |
-| 4 – RR (sau-phải) | PA11 (TIM1_CH4) | PB1 (TIM3_CH4) | PB8 (EXTI8) | PB9 (GPIO input) |
+| 1 – FL (trước-trái) | PA6 (TIM3_CH1) | PA7 (TIM3_CH2) | PA0 (TIM2_CH1) | PA1 (TIM2_CH2) |
+| 2 – FR (trước-phải) | PA8 (TIM1_CH1) | PA9 (TIM1_CH2) | PB10 (EXTI10) | PB11 (GPIO input) |
+| 3 – RL (sau-trái) | PB0 (TIM3_CH3) | PB1 (TIM3_CH4) | PB6 (TIM4_CH1) | PB7 (TIM4_CH2) |
+| 4 – RR (sau-phải) | PA10 (TIM1_CH3) | PA11 (TIM1_CH4) | PB8 (EXTI8) | PB9 (GPIO input) |
 
-> **Tương thích BTS7960:** firmware đã phù hợp với module BTS7960 RPWM/LPWM — không cần đổi firmware. Chỉ cần đảm bảo module được cấp VCC 5 V và R_EN/L_EN = mức active (thường 5 V). Firmware không sinh tín hiệu Enable.
+> **Tương thích BTS7960:** firmware đã phù hợp với module BTS7960 RPWM/LPWM — không cần đổi firmware. Chỉ cần đảm bảo module được cấp VCC 5 V và R_EN/L_EN = mức active (thường 5 V). Firmware chỉ điều khiển enable chung DRV_EN/PA5, không điều khiển riêng R_EN/L_EN của từng module.
 
 Lưu ý mức logic:
 
@@ -263,8 +264,8 @@ Dùng CP2102/CH340 ở mức logic 3,3 V. Không nối 5 V TTL vào PA2/PA3.
 
 Khi nạp qua ROM Bootloader (`pio run -e bluepill_uart -t upload --upload-port COMx`,
 USB-TTL 3,3 V), cần BOOT0=1, BOOT1/PB2=0 và TX→PA10, RX→PA9. AN2606 chỉ hỗ trợ
-USART1 cho STM32F10xxx, không hỗ trợ USART2. **PA9/PA10 dùng chung với RPWM2/RPWM3**,
-nên phải ngắt 12 V động cơ và rút dây RPWM2/RPWM3 khỏi driver trước khi nạp. Thay
+USART1 cho STM32F10xxx, không hỗ trợ USART2. **PA9 dùng chung với LPWM M2 (FR), PA10 dùng chung với RPWM M4 (RR)**,
+nên phải ngắt 12 V động cơ và rút dây LPWM M2/RPWM M4 khỏi driver trước khi nạp. Thay
 `COMx` bằng cổng USB-TTL thực tế; env `bluepill_serial` (`upload_port = COM8`) vẫn
 giữ nguyên để dùng dự phòng.
 
@@ -276,14 +277,15 @@ giữ nguyên để dùng dự phòng.
 | PA1 | TIM2_CH2 | Encoder #1 kênh B (TIM2 encoder) |
 | PA2 | USART2_TX | RX của ESP8266 hoặc USB-UART (3,3 V) |
 | PA3 | USART2_RX | TX của ESP8266 hoặc USB-UART (3,3 V) |
-| PA6 | TIM3_CH1 | LPWM driver #1 |
-| PA7 | TIM3_CH2 | LPWM driver #2 |
-| PA8 | TIM1_CH1 | RPWM driver #1 |
-| PA9 | TIM1_CH2 | RPWM driver #2 |
-| PA10 | TIM1_CH3 | RPWM driver #3 |
-| PA11 | TIM1_CH4 | RPWM driver #4 |
-| PB0 | TIM3_CH3 | LPWM driver #3 |
-| PB1 | TIM3_CH4 | LPWM driver #4 |
+| PA5 | GPIO output | DRV_EN chung (active high) |
+| PA6 | TIM3_CH1 | RPWM driver #1 (FL) |
+| PA7 | TIM3_CH2 | LPWM driver #1 (FL) |
+| PA8 | TIM1_CH1 | RPWM driver #2 (FR) |
+| PA9 | TIM1_CH2 | LPWM driver #2 (FR) — dùng chung USART1 bootloader |
+| PA10 | TIM1_CH3 | RPWM driver #4 (RR) — dùng chung USART1 bootloader |
+| PA11 | TIM1_CH4 | LPWM driver #4 (RR) |
+| PB0 | TIM3_CH3 | RPWM driver #3 (RL) |
+| PB1 | TIM3_CH4 | LPWM driver #3 (RL) |
 | PB6 | TIM4_CH1 | Encoder #3 kênh A (TIM4 encoder) |
 | PB7 | TIM4_CH2 | Encoder #3 kênh B (TIM4 encoder) |
 | PB8 | EXTI8 | Encoder M4 kênh A (giải mã mềm x4) |
@@ -304,8 +306,10 @@ Thứ tự bánh: **#1 = FL, #2 = FR, #3 = RL, #4 = RR**.
 
 - HCLK mặc định = 64 MHz (HSI/2 × PLL16); TIM1/TIM3 (và TIM2/TIM4) đều nhận 64 MHz. Build với `-DROBOT_SYSCLK_HZ=72000000u` nếu có HSE 8 MHz đã xác nhận.
 - PWM: `PSC = 0`, `ARR = ROBOT_SYSCLK_HZ / 20000 - 1` ⇒ 3199 ở 64 MHz (hoặc 3599 ở 72 MHz), luôn 20 kHz.
-- TIM1 CH1–CH4 (PA8–PA11) → RPWM M1–M4.
-- TIM3 CH1–CH4 (PA6, PA7, PB0, PB1) → LPWM M1–M4.
+- TIM3 CH1/CH2 (PA6/PA7) → RPWM/LPWM M1 (FL).
+- TIM1 CH1/CH2 (PA8/PA9) → RPWM/LPWM M2 (FR).
+- TIM3 CH3/CH4 (PB0/PB1) → RPWM/LPWM M3 (RL).
+- TIM1 CH3/CH4 (PA10/PA11) → RPWM/LPWM M4 (RR).
 - TIM2/TIM4 encoder mode TI12 → M1/M3 (x4).
 - M2/M4 giải mã mềm x4 qua EXTI10/11 (PB10/PB11) và EXTI8/9 (PB8/PB9).
 - USART2 (PA2/PA3) @ 230400 8N1.

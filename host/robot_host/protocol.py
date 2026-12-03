@@ -9,7 +9,7 @@ Host -> STM32:
     P,<1..4>,<kp>,<ki>,<kd>      chỉnh PID online
     D,<1..4>,<deadzone>          chỉnh bù dead-zone online (0..0.5)
 
-STM32 -> Host (50 Hz):
+STM32 -> Host (25 Hz):
     T,<t_ms>,<rpm_act_x10 x4>,<rpm_set_x10 x4>
 
 STM32 -> Host (sự kiện, chỉ khi trạng thái đổi):
@@ -42,6 +42,18 @@ class FaultEvent(object):
 
     def __repr__(self):
         return "FaultEvent(code=%d, mask=%d)" % (self.code, self.mask)
+
+
+class OverflowEvent(object):
+    def __init__(self, rx_dropped, line_overflow):
+        self.rx_dropped = int(rx_dropped)
+        self.line_overflow = int(line_overflow)
+
+    def __repr__(self):
+        return "OverflowEvent(rx_dropped=%d, line_overflow=%d)" % (
+            self.rx_dropped,
+            self.line_overflow,
+        )
 
 
 class ResetFaultResponse(object):
@@ -111,7 +123,7 @@ def parse_telemetry(line):
     try:
         t_ms = int(parts[1])
         values = [int(p) / 10.0 for p in parts[2:]]
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     return Telemetry(t_ms, values[0:4], values[4:8])
 
@@ -134,6 +146,26 @@ def parse_fault_event(line):
     if code < 0 or mask < 0 or mask > 15:
         return None
     return FaultEvent(code, mask)
+
+
+def parse_overflow_event(line):
+    """Parse dòng sự kiện tràn RX/line: O,<rx_dropped>,<line_overflow>."""
+    if line is None:
+        return None
+    line = line.strip()
+    if not line.startswith("O,"):
+        return None
+    parts = line.split(",")
+    if len(parts) != 3:
+        return None
+    try:
+        rx_dropped = int(parts[1])
+        line_overflow = int(parts[2])
+    except ValueError:
+        return None
+    if rx_dropped < 0 or line_overflow < 0:
+        return None
+    return OverflowEvent(rx_dropped, line_overflow)
 
 
 def parse_reset_response(line):

@@ -58,6 +58,11 @@ static uint32_t pin_index(uint16_t pin)
     return 0u;
 }
 
+void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pin, uint32_t state)
+{
+    harness_gpio_level[port_index(port)][pin_index(pin)] = (uint8_t)state;
+}
+
 uint32_t HAL_GPIO_ReadPin(GPIO_TypeDef *port, uint16_t pin)
 {
     uint32_t value = harness_gpio_level[port_index(port)][pin_index(pin)];

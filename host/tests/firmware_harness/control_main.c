@@ -12,12 +12,16 @@ TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim4;
 
 static float stub_rpm[MOTOR_COUNT];
+static float stub_applied_duty[MOTOR_COUNT];
 static int32_t stub_delta[MOTOR_COUNT];
 static uint8_t stub_signal[MOTOR_COUNT];
 static uint32_t stop_calls;
 static uint32_t brake_calls;
 static uint32_t motor_set_calls;
 static uint8_t cleared_mask;
+static uint8_t driver_enabled;
+static uint32_t driver_enable_calls;
+static uint32_t driver_disable_calls;
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -53,9 +57,30 @@ void encoder_clear_signal_fault(MotorId id) { stub_signal[(uint8_t)id] = 0u; cle
 void encoder_reset(MotorId id) { (void)id; }
 
 void motor_init(void) { }
-void motor_set(uint8_t index, float command) { (void)index; (void)command; motor_set_calls++; }
-void motor_stop_all(void) { stop_calls++; }
+void motor_set(uint8_t index, float command)
+{
+    stub_applied_duty[index] = command;
+    motor_set_calls++;
+}
+float motor_get_applied_duty(uint8_t index) { return stub_applied_duty[index]; }
+void motor_stop_all(void)
+{
+    uint8_t i;
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        stub_applied_duty[i] = 0.0f;
+    }
+    stop_calls++;
+}
 void motor_brake_all(void) { brake_calls++; }
+void motor_driver_enable(uint8_t enabled)
+{
+    driver_enabled = enabled;
+    if (enabled) {
+        driver_enable_calls++;
+    } else {
+        driver_disable_calls++;
+    }
+}
 
 void pid_init(PidController *pid, float kp, float ki, float kd, float deadzone)
 {
@@ -70,7 +95,7 @@ void pid_reset(PidController *pid, float measurement) { (void)pid; (void)measure
 float pid_update(PidController *pid, float setpoint, float measurement, float dt)
 {
     (void)pid; (void)setpoint; (void)measurement; (void)dt;
-    return 0.1f;
+    return 0.5f;
 }
 
 static void clear_stubs(void)
@@ -78,6 +103,7 @@ static void clear_stubs(void)
     uint8_t i;
     for (i = 0u; i < MOTOR_COUNT; i++) {
         stub_rpm[i] = 0.0f;
+        stub_applied_duty[i] = 0.0f;
         stub_delta[i] = 0;
         stub_signal[i] = 0u;
     }
@@ -85,6 +111,9 @@ static void clear_stubs(void)
     brake_calls = 0u;
     motor_set_calls = 0u;
     cleared_mask = 0u;
+    driver_enabled = 0u;
+    driver_enable_calls = 0u;
+    driver_disable_calls = 0u;
 }
 
 static void run_steps(uint32_t count, uint8_t enabled)
@@ -131,6 +160,10 @@ int main(void)
     harness_reset();
     control_init();
     clear_stubs();
+    target[0] = 50.0f; target[1] = 0.0f; target[2] = 0.0f; target[3] = 0.0f;
+    control_set_wheel_rpm(target);
+    CHECK(assert_targets_zero() == 0u);
+    CHECK(motor_set_calls == 0u);
     arm_encoder_evidence();
 
     for (i = 0u; i < MOTOR_COUNT; i++) {
@@ -232,6 +265,67 @@ int main(void)
     control_get_target_rpm(actual);
     CHECK(actual[0] == 50.0f);
     control_stop();
+
+    /* STOP chốt: dù bánh vẫn quay âm, PWM giữ 0 và fault RUNAWAY được chốt. */
+    CHECK(control_is_stop_latched() == 1u);
+    stop_calls = 0u;
+    motor_set_calls = 0u;
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        stub_rpm[i] = -336.0f;
+    }
+    run_steps(32u, 1u);
+    CHECK(control_get_fault_code() == FAULT_RUNAWAY);
+    CHECK(control_get_fault_wheel_mask() == 0x0Fu);
+    CHECK(motor_set_calls == 0u);
+    CHECK(stop_calls > 0u);
+    CHECK(assert_targets_zero() == 0u);
+    CHECK(control_fault_reset_is_safe() == 0u);
+
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        stub_rpm[i] = 0.0f;
+    }
+    arm_encoder_evidence();
+    CHECK(control_fault_reset_is_safe() == 1u);
+    control_reset_fault();
+
+    /* Lệnh mới khác 0 mở chốt; RPM ngược dấu duty > 0,3 quá 300 ms cũng chốt lỗi. */
+    clear_stubs();
+    arm_encoder_evidence();
+    target[0] = 100.0f; target[1] = 0.0f; target[2] = 0.0f; target[3] = 0.0f;
+    control_set_wheel_rpm(target);
+    CHECK(control_is_stop_latched() == 0u);
+    stub_rpm[0] = -200.0f;
+    run_steps(1u, 1u);
+    CHECK(stub_applied_duty[0] > RUNAWAY_DUTY_THRESHOLD);
+    CHECK(stub_applied_duty[1] == 0.0f);
+    run_steps(32u, 1u);
+    CHECK(control_get_fault_code() == FAULT_RUNAWAY);
+    CHECK(control_get_fault_wheel_mask() == 0x01u);
+    CHECK(assert_targets_zero() == 0u);
+
+    control_init();
+    clear_stubs();
+    arm_encoder_evidence();
+    control_set_manual(MOTOR_M3, 0.2f);
+    run_steps(100u, 1u);
+    CHECK(control_get_fault_code() == FAULT_ENCODER_FEEDBACK);
+    CHECK(control_get_fault_wheel_mask() == 0x04u);
+    CHECK(assert_targets_zero() == 0u);
+
+    clear_stubs();
+    control_init();
+    clear_stubs();
+    arm_encoder_evidence();
+    target[0] = 50.0f; target[1] = 0.0f; target[2] = 0.0f; target[3] = 0.0f;
+    control_set_wheel_rpm(target);
+    run_steps(1u, 1u);
+    CHECK(driver_enabled == 1u);
+    CHECK(driver_enable_calls > 0u);
+    control_stop();
+    CHECK(driver_enabled == 0u);
+    CHECK(driver_disable_calls > 0u);
+    run_steps(1u, 1u);
+    CHECK(driver_enabled == 0u);
 
     printf("CONTROL_HARNESS_OK\n");
     return 0;

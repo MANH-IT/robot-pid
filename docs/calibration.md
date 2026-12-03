@@ -19,20 +19,34 @@ Tab **RPM trực tiếp** có các ô:
 - 4 RPM đặt trực tiếp.
 - `PWM thủ công: index,duty` để áp duty vòng hở cho một bánh.
 - `PID online: index,kp,ki,kd`.
+- Card **KIỂM TRA DẤU**: chọn bánh, chạy duty `+0.15` (1,5 s), so RPM hồi tiếp với chiều lệnh và hiện kết quả đạt/lệch dấu.
 - Nút **Thoát PWM** để trở về chế độ vận tốc.
 
-## 1. Kiểm tra chiều encoder và thứ tự bánh
+Có thể chạy kiểm tra dấu từ CLI (robot đã kết nối, bánh kê cao):
 
-Với bánh đã kê (xe kê cao, bánh quay không tải):
+```bash
+python3 main.py --port COM9 --sign-check 1
+```
 
-1. Gửi `PWM thủ công` bánh 1, duty `0.10` (`M,1,0.10`). Xác định chiều quay thực.
-2. Nếu bánh quay **ngược chiều tiến** nhưng RPM hiển thị **cùng dấu** duty: đảo bit bánh đó trong `MOTOR_INVERT_MASK` (`firmware/include/board.h`).
-3. Nếu bánh quay **đúng chiều tiến** nhưng RPM hiển thị **ngược dấu** duty: đảo bit bánh đó trong `ENCODER_INVERT_MASK`.
-4. Nếu robot chạy ngược chiều yêu cầu ở chế độ PID (RPM bám đúng setpoint nhưng bánh chạy sai chiều): đảo **cả hai** mask của bánh đó.
-5. Lặp lại cho bánh 2, 3, 4. Bit: M1=0x1, M2=0x2, M3=0x4, M4=0x8; bánh phải ngược = `0x0A`, cả 4 ngược = `0x0F`.
-6. Kiểm tra đúng bánh nào là FL/FR/RL/RR. Nếu sai, đổi dây motor/encoder tương ứng, không đổi công thức động học.
+Mã trả: `0` = dấu khớp, `1` = sai dấu hoặc không đủ hồi tiếp, `2` = lỗi gửi lệnh/chưa có telemetry.
 
-> **Quan trọng:** đảo motor mà không đảo encoder của cùng bánh sẽ làm PID hồi tiếp sai dấu (xe chạy full-speed ngoài kiểm soát). Luôn thử với bánh kê cao và tay sẵn sàng ngắt nguồn.
+## 1. Kiểm tra chiều encoder và thứ tự bánh (bắt buộc trước khi cấp 12 V)
+
+Bánh phải kê cao. Hai cờ đảo **độc lập** cho từng bánh, hiện đều đang `0`:
+
+- `MOTOR_INVERT_MASK = 0x0u` — `firmware/include/board.h:29`, áp ở `firmware/src/motor.c:107`.
+- `ENCODER_INVERT_MASK = 0x0u` — `firmware/include/board.h:30`, các hằng số bánh ở `board.h:41` (FL), `:48` (FR), `:55` (RL), `:62` (RR), áp ở `firmware/src/encoder.c:135`.
+
+Bit mask: **FL/M1 = bit 0 = 0x1**, **FR/M2 = bit 1 = 0x2**, **RL/M3 = bit 2 = 0x4**, **RR/M4 = bit 3 = 0x8**. Muốn đảo bánh nào thì OR bit đó vào mask tương ứng (ví dụ FL + RR = `0x09`, cả 4 = `0x0F`). Nạp lại STM32 sau mỗi lần đổi.
+
+Làm riêng cho từng bánh, theo đúng thứ tự:
+
+1. **(a) Dấu encoder — tắt 12 V.** Quay tay bánh theo chiều TIẾN. Telemetry phải hiện RPM **dương**. Nếu hiện **âm**, đặt bit bánh đó trong `ENCODER_INVERT_MASK` (ví dụ FR âm → `0x02u`). Không đụng vào `MOTOR_INVERT_MASK` ở bước này.
+2. **(b) Chiều động cơ — cấp 12 V, bánh vẫn kê.** Gửi PWM thủ công duty `+0.15` cho bánh đó (`M,<1..4>,0.15`). Bánh phải quay TIẾN. Nếu quay LÙI, đặt bit bánh đó trong `MOTOR_INVERT_MASK` (ví dụ RR lùi → `0x08u`). Sau đó lặp lại phép (a): thay đổi dây/motor có thể làm dấu encoder đổi.
+3. Lặp lại (a)+(b) cho FL, FR, RL, RR. Gửi `STOP` giữa các phép thử; firmware hiện chốt PWM = 0 cho tới khi có lệnh chuyển động mới.
+4. Kiểm tra đúng bánh nào là FL/FR/RL/RR. Nếu sai, đổi dây motor/encoder tương ứng, không đổi công thức động học.
+
+> **Quan trọng:** phản hồi dương (RPM âm khi duty dương, PID bão hòa ~333 RPM) là dấu encoder và chiều motor không khớp nhau. Firmware có `FAULT_RUNAWAY` (code 2) sẽ tự `halt_all()` sau 300 ms và gửi `F,2,<mask>`; lỗi này chỉ xóa bằng `FRST` khi bánh đã đứng yên. Đây là lớp bảo vệ, **không thay thế** việc hiệu chỉnh dấu đúng ở bước 1–2. Luôn kê bánh và có sẵn công tắc cắt 12 V.
 
 > **Bánh 2 (FR) & 4 (RR):** firmware đã bật EXTI trên cả hai kênh A/B (PB10/PB11 và PB8/PB9) nên đếm **x4**, dùng chung `ENCODER_CPR = 1320`. Tuy nhiên giải mã mềm không có bộ lọc phần cứng như TIM2/TIM4: khi chạy 333 RPM hãy quan sát RPM có giật/nhiễu hay mất xung; nếu có, kiểm tra dây xoắn đôi, cầu chia áp và mức logic trước khi chỉnh PID.
 

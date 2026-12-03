@@ -76,6 +76,9 @@ static void feed(const char *text)
 
 static void capture_start(void)
 {
+    while (protocol_tx_pending()) {
+        protocol_tx_pump();
+    }
     harness_uart_index = 0u;
     huart2.Instance->SR = UART_FLAG_TXE;
 }
@@ -85,6 +88,9 @@ static char captured[256];
 static const char *capture_text(void)
 {
     uint32_t index;
+    while (protocol_tx_pending()) {
+        protocol_tx_pump();
+    }
     for (index = 0u; index < harness_uart_index && index < 255u; index++) {
         captured[index] = (char)huart2.Instance->slot[index];
     }
@@ -103,7 +109,9 @@ int main(void)
     feed("FRST\n");
     protocol_process();
     CHECK(reset_calls == 0u);
+    CHECK(protocol_tx_pending() == 1u);
     CHECK(strcmp(capture_text(), "FRST,ERR,NOFAULT\n") == 0);
+    CHECK(protocol_tx_pending() == 0u);
     CHECK(protocol_is_alive(HAL_GetTick()) == 0u);
 
     stub_code = 1u; stub_mask = 3u; stub_safe = 1u;
@@ -201,6 +209,27 @@ int main(void)
     capture_start();
     protocol_send_telemetry(1000u);
     CHECK(strcmp(capture_text(), "T,1000,12,-12,0,333,50,0,0,0\n") == 0);
+
+    protocol_init();
+    for (uint32_t index = 0u; index < RX_RING_SIZE + 45u; index++) {
+        protocol_rx_byte((uint8_t)'x');
+    }
+    CHECK(protocol_rx_overflow_count() == 46u);
+    capture_start();
+    protocol_process_overflows();
+    CHECK(strcmp(capture_text(), "O,46,0\n") == 0);
+    protocol_process();
+
+    for (uint32_t index = 0u; index < PROTOCOL_LINE_MAX + 10u; index++) {
+        protocol_rx_byte((uint8_t)'x');
+    }
+    protocol_rx_byte((uint8_t)'\n');
+    protocol_process();
+    CHECK(protocol_line_overflow_count() == 1u);
+    harness_tick_ms += FAULT_RESEND_MS;
+    capture_start();
+    protocol_process_overflows();
+    CHECK(strcmp(capture_text(), "O,46,1\n") == 0);
 
     printf("PROTOCOL_HARNESS_OK\n");
     return 0;

@@ -46,35 +46,36 @@
 
 | Chân | Chức năng | Timer/ngoại vi + kênh | Nối tới | Nguồn |
 |---|---|---|---|---|
-| PA0 | Encoder M1 (FL) kênh A | TIM2_CH1, encoder mode TI12 | Encoder #1 A | `firmware/include/board.h:36-41`; `docs/pinout.md:275` |
-| PA1 | Encoder M1 (FL) kênh B | TIM2_CH2, encoder mode TI12 | Encoder #1 B | `firmware/include/board.h:36-41`; `docs/pinout.md:276` |
-| PA2 | USART2_TX | USART2 | RX của ESP8266 GPIO13 hoặc RX USB-UART | `firmware/include/board.h:89-94`; `docs/pinout.md:277`; `docs/esp8266.md:53` |
-| PA3 | USART2_RX | USART2 | TX của ESP8266 GPIO15 hoặc TX USB-UART | `firmware/include/board.h:89-94`; `docs/pinout.md:278`; `docs/esp8266.md:54` |
-| PA6 | LPWM M1 (FL) | TIM3_CH1 | Driver #1 LPWM | `firmware/include/board.h:79-80`; `docs/pinout.md:279` |
-| PA7 | LPWM M2 (FR) | TIM3_CH2 | Driver #2 LPWM | `firmware/include/board.h:81-82`; `docs/pinout.md:280` |
-| PA8 | RPWM M1 (FL) | TIM1_CH1 | Driver #1 RPWM | `firmware/include/board.h:67-68`; `docs/pinout.md:281` |
-| PA9 | RPWM M2 (FR); dùng chung USART1_RX khi nạp bootloader | TIM1_CH2; USART1_RX | Driver #2 RPWM; USB-TTL TX khi nạp | `firmware/include/board.h:69-70`; `firmware/platformio.ini:18-23`; `docs/pinout.md:282`, `docs/pinout.md:264-269` |
-| PA10 | RPWM M3 (RL); dùng chung USART1_TX khi nạp bootloader | TIM1_CH3; USART1_TX | Driver #3 RPWM; USB-TTL RX khi nạp | `firmware/include/board.h:71-72`; `firmware/platformio.ini:18-23`; `docs/pinout.md:283`, `docs/pinout.md:264-269` |
-| PA11 | RPWM M4 (RR) | TIM1_CH4 | Driver #4 RPWM | `firmware/include/board.h:73-74`; `docs/pinout.md:284` |
-| PB0 | LPWM M3 (RL) | TIM3_CH3 | Driver #3 LPWM | `firmware/include/board.h:83-84`; `docs/pinout.md:285` |
-| PB1 | LPWM M4 (RR) | TIM3_CH4 | Driver #4 LPWM | `firmware/include/board.h:85-86`; `docs/pinout.md:286` |
-| PB6 | Encoder M3 (RL) kênh A | TIM4_CH1, encoder mode TI12 | Encoder #3 A | `firmware/include/board.h:50-55`; `docs/pinout.md:287` |
-| PB7 | Encoder M3 (RL) kênh B | TIM4_CH2, encoder mode TI12 | Encoder #3 B | `firmware/include/board.h:50-55`; `docs/pinout.md:288` |
-| PB8 | Encoder M4 (RR) kênh A | EXTI8 + GPIO input both edges | Encoder #4 A | `firmware/include/board.h:57-62`; `firmware/src/main.c:270-275`; `docs/pinout.md:289` |
-| PB9 | Encoder M4 (RR) kênh B | EXTI9 + GPIO input both edges | Encoder #4 B | `firmware/include/board.h:57-62`; `firmware/src/main.c:277-281`; `docs/pinout.md:290` |
-| PB10 | Encoder M2 (FR) kênh A | EXTI10 + GPIO input both edges | Encoder #2 A | `firmware/include/board.h:43-48`; `firmware/src/main.c:257-262`; `docs/pinout.md:291` |
-| PB11 | Encoder M2 (FR) kênh B | EXTI11 + GPIO input both edges | Encoder #2 B | `firmware/include/board.h:43-48`; `firmware/src/main.c:264-268`; `docs/pinout.md:292` |
-| PC0 | RESERVED / NOT CONNECTED | Không cấu hình GPIO, không EXTI | Không nối | `firmware/include/board.h:97-102`; `firmware/src/main.c:283`; `docs/pinout.md:293`, `docs/pinout.md:313-318` |
-| PC13 | LED onboard, active low | GPIO output push-pull | LED trên board | `firmware/include/board.h:104-108`; `firmware/src/main.c:249-255`; `docs/pinout.md:294` |
-| PA13 | SWDIO | SWJ/SWD mặc định | ST-Link SWDIO | `firmware/include/board.h:110-111`; `firmware/src/main.c:247`; `docs/pinout.md:295` |
-| PA14 | SWCLK | SWJ/SWD mặc định | ST-Link SWCLK | `firmware/include/board.h:112-113`; `firmware/src/main.c:247`; `docs/pinout.md:296` |
+| PA0 | Encoder M1 (FL) kênh A | TIM2_CH1, encoder mode TI12 | Encoder #1 A | `firmware/include/board.h:36-41`; `docs/pinout.md:276` |
+| PA1 | Encoder M1 (FL) kênh B | TIM2_CH2, encoder mode TI12 | Encoder #1 B | `firmware/include/board.h:36-41`; `docs/pinout.md:277` |
+| PA2 | USART2_TX | USART2 | RX của ESP8266 GPIO13 hoặc RX USB-UART | `firmware/include/board.h:89-94`; `docs/pinout.md:278`; `docs/esp8266.md:53` |
+| PA3 | USART2_RX | USART2 | TX của ESP8266 GPIO15 hoặc TX USB-UART | `firmware/include/board.h:89-94`; `docs/pinout.md:279`; `docs/esp8266.md:54` |
+| PA5 | DRV_EN chung, active high | GPIO output | Chân enable chung driver (nếu dùng) | `firmware/include/board.h:88-89`; `docs/pinout.md:280` |
+| PA6 | RPWM M1 (FL) | TIM3_CH1 | Driver #1 RPWM | `firmware/include/board.h:67-68`; `docs/pinout.md:281` |
+| PA7 | LPWM M1 (FL) | TIM3_CH2 | Driver #1 LPWM | `firmware/include/board.h:79-80`; `docs/pinout.md:282` |
+| PA8 | RPWM M2 (FR) | TIM1_CH1 | Driver #2 RPWM | `firmware/include/board.h:69-70`; `docs/pinout.md:283` |
+| PA9 | LPWM M2 (FR); dùng chung USART1_RX khi nạp bootloader | TIM1_CH2; USART1_RX | Driver #2 LPWM; USB-TTL TX khi nạp | `firmware/include/board.h:81-82`; `firmware/platformio.ini:18-23`; `docs/pinout.md:284`, `docs/pinout.md:264-269` |
+| PA10 | RPWM M4 (RR); dùng chung USART1_TX khi nạp bootloader | TIM1_CH3; USART1_TX | Driver #4 RPWM; USB-TTL RX khi nạp | `firmware/include/board.h:73-74`; `firmware/platformio.ini:18-23`; `docs/pinout.md:285`, `docs/pinout.md:264-269` |
+| PA11 | LPWM M4 (RR) | TIM1_CH4 | Driver #4 LPWM | `firmware/include/board.h:85-86`; `docs/pinout.md:286` |
+| PB0 | RPWM M3 (RL) | TIM3_CH3 | Driver #3 RPWM | `firmware/include/board.h:71-72`; `docs/pinout.md:287` |
+| PB1 | LPWM M3 (RL) | TIM3_CH4 | Driver #3 LPWM | `firmware/include/board.h:83-84`; `docs/pinout.md:288` |
+| PB6 | Encoder M3 (RL) kênh A | TIM4_CH1, encoder mode TI12 | Encoder #3 A | `firmware/include/board.h:50-55`; `docs/pinout.md:289` |
+| PB7 | Encoder M3 (RL) kênh B | TIM4_CH2, encoder mode TI12 | Encoder #3 B | `firmware/include/board.h:50-55`; `docs/pinout.md:290` |
+| PB8 | Encoder M4 (RR) kênh A | EXTI8 + GPIO input both edges | Encoder #4 A | `firmware/include/board.h:57-62`; `firmware/src/main.c:270-275`; `docs/pinout.md:291` |
+| PB9 | Encoder M4 (RR) kênh B | EXTI9 + GPIO input both edges | Encoder #4 B | `firmware/include/board.h:57-62`; `firmware/src/main.c:277-281`; `docs/pinout.md:292` |
+| PB10 | Encoder M2 (FR) kênh A | EXTI10 + GPIO input both edges | Encoder #2 A | `firmware/include/board.h:43-48`; `firmware/src/main.c:257-262`; `docs/pinout.md:293` |
+| PB11 | Encoder M2 (FR) kênh B | EXTI11 + GPIO input both edges | Encoder #2 B | `firmware/include/board.h:43-48`; `firmware/src/main.c:264-268`; `docs/pinout.md:294` |
+| PC0 | RESERVED / NOT CONNECTED | Không cấu hình GPIO, không EXTI | Không nối | `firmware/include/board.h:97-102`; `firmware/src/main.c:283`; `docs/pinout.md:295`, `docs/pinout.md:313-318` |
+| PC13 | LED onboard, active low | GPIO output push-pull | LED trên board | `firmware/include/board.h:104-108`; `firmware/src/main.c:249-255`; `docs/pinout.md:296` |
+| PA13 | SWDIO | SWJ/SWD mặc định | ST-Link SWDIO | `firmware/include/board.h:110-111`; `firmware/src/main.c:247`; `docs/pinout.md:297` |
+| PA14 | SWCLK | SWJ/SWD mặc định | ST-Link SWCLK | `firmware/include/board.h:112-113`; `firmware/src/main.c:247`; `docs/pinout.md:298` |
 | NRST | Reset | — | ST-Link R khi dùng connect-under-reset | `firmware/platformio.ini:36-40`; `docs/pinout.md:239-247` |
 | BOOT0, BOOT1/PB2 | Chọn ROM bootloader | — | BOOT0=1, BOOT1=0 lúc nạp UART; sau nạp BOOT0=0 | `firmware/platformio.ini:18-23`; `docs/pinout.md:264-269` |
-| 3V3 | Nguồn logic | — | Cầu chia áp / tham chiếu 3,3 V | `docs/pinout.md:297` |
-| 5V | Nguồn vào Blue Pill | — | Bus 5 V | `docs/pinout.md:298`, `docs/pinout.md:181-191` |
-| GND | Ground | — | Điểm sao GND | `docs/pinout.md:299`, `docs/pinout.md:34-38` |
+| 3V3 | Nguồn logic | — | Cầu chia áp / tham chiếu 3,3 V | `docs/pinout.md:299` |
+| 5V | Nguồn vào Blue Pill | — | Bus 5 V | `docs/pinout.md:300`, `docs/pinout.md:181-191` |
+| GND | Ground | — | Điểm sao GND | `docs/pinout.md:301`, `docs/pinout.md:34-38` |
 
-Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/board.h:17-23`; `docs/pinout.md:301`.
+Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/board.h:17-23`; `docs/pinout.md:303`.
 
 ### B.5. Cách đọc 4 encoder; remap chân; tắt JTAG
 
@@ -114,7 +115,8 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
 
 ### C.9. PWM
 
-- Timer PWM: TIM1_CH1–CH4 là RPWM M1–M4 (PA8/PA9/PA10/PA11), TIM3_CH1–CH4 là LPWM M1–M4 (PA6/PA7/PB0/PB1): `firmware/include/board.h:64-86`; cấu hình kênh trong `MX_TIM1_PWM_Init()` và `MX_TIM3_PWM_Init()`: `firmware/src/main.c:124-158`, `firmware/src/main.c:189-223`.
+- Timer PWM: M1/M3 dùng TIM3, M2/M4 dùng TIM1. M1 RPWM/LPWM `PA6/PA7` (TIM3_CH1/CH2), M2 `PA8/PA9` (TIM1_CH1/CH2), M3 `PB0/PB1` (TIM3_CH3/CH4), M4 `PA10/PA11` (TIM1_CH3/CH4): `firmware/include/board.h:64-86`, `docs/pinout.md:276-287`; cấu hình kênh trong `MX_TIM1_PWM_Init()` và `MX_TIM3_PWM_Init()`: `firmware/src/main.c:124-158`, `firmware/src/main.c:189-223`.
+- `DRV_EN` chung `PA5`, active high; firmware kéo thấp khi STOP chốt/timeout/fault, kéo cao khi có lệnh hợp lệ: `firmware/include/board.h:88-89`, `firmware/src/motor.c:31-39`, `firmware/src/control.c`.
 - `PWM_TIM_PSC = 0u`; `PWM_TIM_ARR = ((ROBOT_SYSCLK_HZ / PWM_FREQUENCY_HZ) - 1u)`; `PWM_FREQUENCY_HZ = 20000u`: `firmware/include/robot_config.h:16-23`.
 - Với clock mặc định `64000000u`, docs ghi `ARR = 3199`; nếu build `72000000u` thì `ARR = 3599`, vẫn 20 kHz: `docs/pinout.md:303-306`, `firmware/README.md:20-27`.
 - `OCMode = TIM_OCMODE_PWM1`, xung ban đầu `Pulse = 0u`, polarity HIGH, MOE TIM1 được bật trong `motor_init()`: `firmware/src/main.c:146-157`, `firmware/src/main.c:211-222`, `firmware/src/motor.c:73-88`.
@@ -151,6 +153,7 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
 - Chu kỳ: PID chạy trong nhánh `(now - last_control) >= ROBOT_CONTROL_PERIOD_MS` với `ROBOT_CONTROL_PERIOD_MS = 10u`: `firmware/src/main.c:64-71`, `firmware/include/robot_config.h:25-32`. `pid_dt` bị giới hạn `dt > 0.05f ? 0.05f : dt`: `firmware/src/control.c:343`.
 - Thang/giới hạn: `PID_OUT_MIN = -1.0f`, `PID_OUT_MAX = 1.0f`, `PID_I_MIN = -0.5f`, `PID_I_MAX = 0.5f`, `PID_D_FILTER_ALPHA = 0.30f`: `firmware/include/robot_config.h:66-78`; gains bị kẹp `kp ∈ [0, 1.0]`, `ki ∈ [0, 1.0]`, `kd ∈ [0, 0.1]`, dead-zone `∈ [0, 0.5]`: `firmware/src/pid.c:40-51`.
 - Bù vùng chết mặc định `DEADZONE_DEFAULT = 0.08f`: `firmware/include/robot_config.h:78`; chỉnh online qua `D,<index>,<deadzone>`: `firmware/src/protocol.c:182-191`.
+- PID chặn NaN/Inf: `pid_init()`/`pid_set_gains()`/`pid_set_deadzone()` thay giá trị không hữu hạn bằng 0, `pid_update()` trả 0 nếu `dt`/setpoint/measurement không hữu hạn hoặc `dt <= 0`: `firmware/src/pid.c:23-29`, `:44-58`, `:80-90`. Harness test PID thật tại `host/tests/firmware_harness/pid_main.c`. Host chặn NaN/Inf ở lệnh V/R/M/P/D, pose HOME, odometry và position (`host/robot_host/link.py`, `odometry.py`, `position.py`, `gui.py`).
 - Feed-forward trong firmware là cộng/trừ `deadzone` cùng dấu setpoint ở `firmware/src/pid.c:107-111`; header mô tả `Dead-zone feedforward`: `firmware/src/pid.h:6-10`. Feed-forward theo vận tốc/quỹ đạo có trên host tại `host/robot_host/position.py:482-484` (`reference.vx/vy/omega`).
 
 ### C.12. Động học nghịch Mecanum
@@ -195,7 +198,7 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
 - Tham số cấu hình có trong `RobotConfig`: `host/robot_host/config.py:43-58`, copy sang bản mới ở `host/robot_host/config.py:155-170`. CLI có `--pos-goal`, `--pos-shape`, `--pos-suite` và các cờ `--pos-*`: `host/main.py:68-95`; suite monitor chạy 3 điểm + square + circle: `host/main.py:131-141`.
 - GUI có tab **VỊ TRÍ**: `host/robot_host/gui.py:1153`, dựng ở `host/robot_host/gui.py:1751`, xử lý đi tới/hủy/hình vuông/tròn ở `host/robot_host/gui.py:1853-1924`; overlay quỹ đạo/mục tiêu trên bản đồ: `host/robot_host/gui.py:3570`.
  Kết thúc lần chạy log qua `_log_position_metrics()`: `host/robot_host/gui.py:1926`.
-- CSV tự xuất khi kết thúc với 18 cột định nghĩa tại `host/robot_host/position.py:21-40`; ghi file tại `host/robot_host/position.py:546-562`.
+- CSV tự xuất khi kết thúc với 18 cột định nghĩa tại `host/robot_host/position.py:21-40`; `_finish()` chụp snapshot và ghi async tại `host/robot_host/position.py:353-432`, worker ghi file tại `host/robot_host/position.py:608-623`.
 - Firmware STM32 vẫn không có PID vị trí/lệnh vị trí mới: parser vẫn chỉ nhận lệnh cũ ở `firmware/src/protocol.c:129-233`, host vẫn định nghĩa lệnh cũ ở `host/robot_host/protocol.py:3-20`.
 - Tài liệu đã cập nhật để phản ánh vòng vị trí trên host: `docs/architecture.md:141-154`; hướng dẫn tab/CLI tại `README.md:104-123`.
 
@@ -245,10 +248,12 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
 - Firmware còn nhận dạng cũ không có tiền tố: 3 số → vận tốc, 4 số → RPM: `firmware/src/protocol.c:224-231`; host hiện không dùng dạng này.
 - Parser bỏ `\r`, chia dòng tại `\n`, dòng quá dài bị bỏ đến hết dòng: `firmware/src/protocol.c:269-300`, `esp8266/src/main.cpp:627-629`, `esp8266/src/main.cpp:968-972`.
 - Chiều STM32 → ESP8266 → host:
-  - Telemetry: `T,<t_ms>,<rpm_act_x10 x4>,<rpm_set_x10 x4>\n`; RPM nhân 10 thành số nguyên: `firmware/src/protocol.c:319-325`, `firmware/src/protocol.c:351-384`; host chia 10 ở `host/robot_host/protocol.py:98-116`.
-  - Sự kiện fault: `F,<code>,<mask>\n`, gửi lại sau mỗi `FAULT_RESEND_MS = 1000u` nếu chưa xóa: `firmware/src/protocol.c:327-349`, `firmware/include/robot_config.h:32`; host parse ở `host/robot_host/protocol.py:119-136`.
-  - Phản hồi reset: `FRST,ERR,NOFAULT\n` hoặc `FRST,ERR,UNSAFE\n`: `firmware/src/protocol.c:149-156`; host parse ở `host/robot_host/protocol.py:139-150`.
-  - PING: `PONG\n`: `firmware/src/protocol.c:164-168`.
+  - Telemetry: `T,<t_ms>,<rpm_act_x10 x4>,<rpm_set_x10 x4>\n`; RPM nhân 10 thành số nguyên, đưa vào ring TX non-blocking: `firmware/src/protocol.c:423-442`; host chia 10 ở `host/robot_host/protocol.py:98-116`.
+  - TX: `send_text()` xếp khung vào ring, `protocol_tx_pump()` đẩy tối đa 8 byte mỗi vòng 10 ms nên không chặn `control_step()`: `firmware/src/protocol.c:111-148`, `firmware/src/main.c:86`.
+  - Sự kiện fault: `F,<code>,<mask>\n`, gửi khi latch đổi và lặp mỗi `FAULT_RESEND_MS = 1000u` khi fault còn active: `firmware/src/protocol.c:395-417`, `firmware/include/robot_config.h:32`; host parse ở `host/robot_host/protocol.py:119-136`.
+  - Sự kiện tràn: `O,<rx_dropped>,<line_overflow>\n`, gửi khi bộ đếm đổi, tối đa 1 lần/giây: `firmware/src/protocol.c:363-385`; host parse ở `host/robot_host/protocol.py:151-168`, lưu ở `host/robot_host/link.py:403-407`.
+  - Phản hồi reset: `FRST,ERR,NOFAULT\n` hoặc `FRST,ERR,UNSAFE\n`: `firmware/src/protocol.c:170-183`; host parse ở `host/robot_host/protocol.py:139-150`.
+  - PING: `PONG\n`: `firmware/src/protocol.c:185-189`.
   - ESP chỉ forward UART → TCP khi đã AUTH và dòng bắt đầu `T`, `V`, `F` hoặc `PONG`: `esp8266/src/main.cpp:989-999`.
 
 ### D.18. Cơ chế timeout tự dừng / watchdog
@@ -282,7 +287,7 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
 - Header: trạng thái kết nối, pin/độ tuổi telemetry, badge chế độ `VẬN TỐC`, badge transport `WIFI`/`SERIAL`/`MÔ PHỎNG`, nút `RESET FAULT`, `STOP`, đổi theme, `HỒ SƠ`: `host/robot_host/gui.py:344-452`, `host/robot_host/config.py:95-100`.
 - Kết nối: nhập host/port TCP, `Dò ESP`, `Kết nối lại`, hiển thị trạng thái/lỗi: `host/robot_host/gui.py:1155-1286`.
 - Điều khiển: slider tịnh tiến `0.05..max_linear_speed` và xoay `0.1..max_angular_speed`, preset `0.2/0.4/0.6`, pad 3x3, xoay trái/phải, nút STOP; phím `W/S` tiến/lùi, `A/D` ngang, `Q/E` xoay, `Space` STOP: `host/robot_host/gui.py:1288-1367`, `host/robot_host/gui.py:1390-1449`, `host/robot_host/gui.py:1960-2063`.
-- Odometry: hiện `x, y, θ`, quãng đường, đơn vị `(m cho x,y; deg cho θ)` và nút `Reset odometry`: `host/robot_host/gui.py:1369-1388`.
+- Odometry: hiện `x, y, θ`, quãng đường, đơn vị `(m cho x,y; deg cho θ)`, nút `Reset odometry`, card HOME `x0/y0/θ0` cùng `Đặt vị trí ban đầu`/`Đặt vị trí hiện tại làm HOME`/`Về HOME`: `host/robot_host/gui.py`.
 - 4 tab: `HIỆU CHUẨN`, `BẢN ĐỒ`, `XUNG`, `NHẬT KÝ`: `host/robot_host/gui.py:1140-1153`.
   - Hiệu chuẩn: RPM trực tiếp 4 bánh, PWM thủ công, PID online, dead-zone: `host/robot_host/gui.py:1602-1629`, `host/robot_host/gui.py:2302-2354`.
   - Bản đồ: vẽ quỹ đạo X-Y, export PNG/CSV: `host/robot_host/gui.py:3031-3091`, `host/robot_host/gui.py:3640-3725`.
@@ -291,7 +296,7 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
 - Telemetry: 4 ô FL/FR/RL/RR, RPM thực/setpoint, thanh/biểu đồ, cursor đọc RPM, nút `Mới nhất`, `PNG`, `CSV`: `host/robot_host/gui.py:1468-1600`.
 - Dữ liệu trong bộ nhớ: `history`, `history_times`, `history_setpoints` mỗi `deque(maxlen=600)`; `_telemetry_log = deque(maxlen=60000)`; `_log_entries = deque(maxlen=3000)`; quỹ đạo dùng `TrajectoryHistory()`: `host/robot_host/gui.py:90-92`, `host/robot_host/gui.py:116-117`, `host/robot_host/gui.py:128`.
 - Hồ sơ/theme/onboarding: lưu preferences, profile, đổi sáng/tối, hướng dẫn lần đầu và checkbox ẩn: `host/robot_host/gui.py:556-704`, `host/robot_host/gui.py:704-816`, `host/robot_host/gui.py:980-1048`.
-- Chế độ mô phỏng `--sim` dùng `SimulatedLink`: mô phỏng PID bằng time constant `0.08 s`, nhiễu Gaussian `0.8 RPM`, seed `1`, tick `10 ms`, emit telemetry `20 ms` (50 Hz): `host/main.py:48`, `host/main.py:133-152`, `host/robot_host/sim_link.py:13-18`, `host/robot_host/sim_link.py:53-89`. Đây là mô phỏng host, không phải mô phỏng sơ đồ dây.
+- Chế độ mô phỏng `--sim` dùng `SimulatedLink`: mô phỏng PID bằng time constant `0.08 s`, nhiễu Gaussian `0.8 RPM`, seed `1`, tick `10 ms`, emit telemetry `40 ms` (25 Hz): `host/main.py:48`, `host/main.py:133-152`, `host/robot_host/sim_link.py:13-18`, `host/robot_host/sim_link.py:53-89`. Đây là mô phỏng host, không phải mô phỏng sơ đồ dây.
 - `--monitor` in telemetry/odometry trên console mà không mở GUI: `host/main.py:60`, `host/main.py:70-95`.
 
 ### D.21. Trích 5 đoạn code quan trọng (mỗi đoạn ≤ 30 dòng)
@@ -344,30 +349,42 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
     }
 ```
 
-3. Telemetry RPM nhân 10 — `firmware/src/protocol.c:366-383`:
+3. Telemetry RPM nhân 10, xếp vào TX ring — `firmware/src/protocol.c:423-442`:
 
 ```c
-    length = snprintf(tx_buffer, TX_BUFFER_SIZE,
+    length = snprintf(text, sizeof(text),
                       "T,%lu,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld\n",
                       (unsigned long)now_ms,
                       rpm_x10(actual[0]), rpm_x10(actual[1]), rpm_x10(actual[2]), rpm_x10(actual[3]),
                       rpm_x10(target[0]), rpm_x10(target[1]), rpm_x10(target[2]), rpm_x10(target[3]));
-    if (length <= 0 || length >= (int)TX_BUFFER_SIZE) {
+    if (length <= 0 || length >= (int)sizeof(text)) {
         return;
     }
-
-    for (i = 0; i < (size_t)length; i++) {
-        start = HAL_GetTick();
-        while (!__HAL_UART_GET_FLAG(&huart2, UART_FLAG_TXE)) {
-            if ((uint32_t)(HAL_GetTick() - start) > 10u) {
-                return;
-            }
-        }
-        huart2.Instance->DR = (uint8_t)tx_buffer[i];
-    }
+    send_text(text);
 ```
 
-4. ESP forward UART → TCP có điều kiện — `esp8266/src/main.cpp:989-1000`:
+4. Đẩy TX non-blocking — `firmware/src/protocol.c:111-148`, gọi ở `firmware/src/main.c:86`:
+
+```c
+#define TX_PUMP_MAX_BYTES 8u
+
+void protocol_tx_pump(void)
+{
+    uint8_t sent = 0u;
+
+    while (tx_count > 0u && sent < TX_PUMP_MAX_BYTES) {
+        if (!__HAL_UART_GET_FLAG(&huart2, UART_FLAG_TXE)) {
+            return;
+        }
+        huart2.Instance->DR = (uint8_t)tx_buffer[tx_tail];
+        tx_tail = (uint16_t)((tx_tail + 1u) % TX_BUFFER_SIZE);
+        tx_count--;
+        sent++;
+    }
+}
+```
+
+5. ESP forward UART → TCP có điều kiện — `esp8266/src/main.cpp:989-1000`:
 
 ```cpp
             if (c == '\n') {
@@ -386,7 +403,7 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
             }
 ```
 
-5. Ưu tiên lệnh an toàn trong host — `host/robot_host/link.py:268-295`:
+6. Ưu tiên lệnh an toàn trong host — `host/robot_host/link.py:268-295`:
 
 ```python
         with self._lock:
@@ -478,7 +495,7 @@ python3 tools/step_response.py --port /dev/ttyUSB0 --baud 230400 --wheel 1 --rpm
 - Giao thức text không CRC; nhiễu có thể tạo lệnh giả dù parser có kiểm tra NaN và khoảng `[-1e6, 1e6]`: `firmware/src/protocol.c:86-100`, `docs/uart_protocol.md:239`.
 - Fake telemetry/độ trễ WiFi có thể làm host tưởng robot còn sống; firmware vẫn tự dừng sau 500 ms không nhận lệnh, nhưng PID hiệu chuẩn qua WiFi có jitter 5–50 ms: `docs/uart_protocol.md:244-245`, `firmware/src/protocol.c:306-312`.
 - IWDG ~1 s reset MCU nếu loop treo, nhưng khi debug ST-Link dừng CPU >1 s cũng bị reset: `firmware/src/main.c:296-305`.
-- PA9/PA10 dùng chung RPWM2/RPWM3 và USART1 bootloader; nạp UART phải ngắt 12 V/rút dây RPWM để tránh driver hoạt động bất thường: `firmware/platformio.ini:18-23`, `docs/pinout.md:264-269`.
+- PA9/PA10 dùng chung LPWM M2/RPWM M4 và USART1 bootloader; nạp UART phải ngắt 12 V/rút dây LPWM M2/RPWM M4 để tránh driver hoạt động bất thường: `firmware/platformio.ini:18-23`, `docs/pinout.md:264-269`.
 - `tools/step_response.py` tính settle từ timestamp firmware đầu tiên và dùng ngưỡng 2%/1 RPM, khác GUI dùng tolerance 5%/1 RPM trong `analyze_step()`; kết quả hai nơi không trực tiếp so sánh được: `tools/step_response.py:153-179`, `host/robot_host/pulse.py:72-86`.
 
 ## F. ĐIỀU KHIỂN VỊ TRÍ (MỚI)
@@ -522,7 +539,7 @@ python3 tools/step_response.py --port /dev/ttyUSB0 --baud 230400 --wheel 1 --rpm
 
 ### F.3. REACHED, TIMEOUT, hủy và an toàn
 
-- `REACHED`: `hypot(ex, ey) < pos_eps` và `|eθ| < pos_eps_theta_deg`, giữ liên tục `pos_hold_time`, sau đó trả lệnh zero: `host/robot_host/position.py:456-478`. `TIMEOUT`: `elapsed >= pos_timeout` thì `_finish(TIMEOUT)` và trả lệnh zero: `host/robot_host/position.py:500-509`. `_finish()` ghi metrics, CSV và tăng `finished_seq`: `host/robot_host/position.py:345-366`.
+- `REACHED`: `hypot(ex, ey) < pos_eps` và `|eθ| < pos_eps_theta_deg`, giữ liên tục `pos_hold_time`, sau đó trả lệnh zero: `host/robot_host/position.py:456-478`. `TIMEOUT`: `elapsed >= pos_timeout` thì `_finish(TIMEOUT)` và trả lệnh zero: `host/robot_host/position.py:500-509`. `_finish()` ghi metrics, chụp snapshot CSV, tăng `finished_seq` và ghi async: `host/robot_host/position.py:353-432`.
 - `abort()` chỉ tác động khi controller đang active, gọi `_finish(ABORTED)` và trả lệnh zero ở lần update/không phát lệnh mới: `host/robot_host/position.py:339-343`, `host/robot_host/link.py:241-245`.
 - Hủy từ robot/host: setter tay `set_velocity/set_rpm/set_manual` và các biến thể operator: `host/robot_host/link.py:83-126`; `STOP`: `host/robot_host/link.py:128-143`; `reset_fault`: `host/robot_host/link.py:145-155`; nút Hủy: `host/robot_host/link.py:206-213`; stale/latch: `host/robot_host/link.py:270-286`. Khi start bị từ chối do stale/latch mà có lịch chạy cũ, helper cũng clear target và đưa STOP vào hàng đợi: `host/robot_host/link.py:270-276`.
 - Hủy từ GUI: Space/nút STOP gọi `_software_stop()` → `link.stop()`: `host/robot_host/gui.py:2331-2336`; mất focus nhận diện cả `position.active` dù lệnh vận tốc đang bằng 0: `host/robot_host/gui.py:2195-2207`; ẩn cửa sổ gọi `link.stop()`: `host/robot_host/gui.py:2209-2221`; latch an toàn chặn hướng đang giữ: `host/robot_host/gui.py:2190-2193`.
@@ -533,37 +550,44 @@ python3 tools/step_response.py --port /dev/ttyUSB0 --baud 230400 --wheel 1 --rpm
 
 ### F.4. GUI, CLI và CSV
 
-- Tab **VỊ TRÍ** được thêm vào notebook: `host/robot_host/gui.py:1153`. Dựng tab tại `host/robot_host/gui.py:1751-1840`: ô `x_d/y_d/θ_d(°)`
-, checkbox tương đối, nút **Đi tới/Hủy/Hình vuông 1 m/Đường tròn r=0,5 m**, 7 ô thông số và nút **Áp dụng**, vùng trạng thái.
-- Callback: đi tới/hủy/vuông/tròn tại `host/robot_host/gui.py:1853-1905`; áp dụng tham số tại `host/robot_host/gui.py:1887-1905`; cập nhật trạng thái tại `host/robot_host/gui.py:1907-1924`; log metrics khi `finished_seq` đổi tại `host/robot_host/gui.py:4144-4155` và `host/robot_host/gui.py:1926-1945`.
-- Overlay bản đồ: nét đứt tham chiếu + mục tiêu `D` tại `host/robot_host/gui.py:3570-3605`; full-redraw khi đổi `run_seq`: `host/robot_host/gui.py:4151-4155`.
-- CLI suite chạy 5 bài: `host/main.py:131-138`; lựa chọn `--pos-goal`, `--pos-shape`, `--pos-suite` tự bật monitor: `host/main.py:68-75`, `host/main.py:171-185`, `host/main.py:261-262`. Metrics in qua `format_position_metrics()`: `host/main.py:121-128`.
-- CSV tự ghi khi `_finish()` với tên `pos_<kind>_<YYYYmmdd_HHMMSS>.csv`, thêm hậu tố nếu trùng, thư mục `pos_csv_dir` hoặc cwd: `host/robot_host/position.py:530-560`. Header 18 cột: `host/robot_host/position.py:21-40`, cụ thể: `t_ms, x, y, theta_deg, xd, yd, thetad_deg, ex_r, ey_r, etheta_deg, vx_cmd, vy_cmd, w_cmd, rpm1_actual, rpm2_actual, rpm3_actual, rpm4_actual, state`.
+- Tab **VỊ TRÍ** dựng card **HOME / VỊ TRÍ BAN ĐẦU** trước card mục tiêu: `x0/y0/θ0(°)`, nút **Đặt vị trí ban đầu**, **Đặt vị trí hiện tại làm HOME**, **Về HOME**, checkbox **Về HOME khi kết thúc hình vuông/đường tròn**: `host/robot_host/gui.py`.
+- Card mục tiêu giữ ô `x_d/y_d/θ_d(°)`, checkbox tương đối, nút **Đi tới/Hủy/Hình vuông 1 m/Đường tròn r=0,5 m**, 7 ô thông số, **Áp dụng**, vùng trạng thái: `host/robot_host/gui.py`.
+- A1: GUI đổi `θ_d(°)` sang radian bằng `math.radians()` trước khi gọi `start_position_goal()`; CLI `--pos-goal` và `--pos-suite` cũng quy đổi độ→radian ở biên. Test: `host/tests/test_position.py::test_gui_position_theta_degrees_is_converted_to_radians`, `host/tests/test_cli.py::test_position_suite_converts_heading_degrees_to_radians`.
+- A2: ba nút đi tới/vuông/tròn gọi `release_motion_latch()` trước start nếu link có helper; lõi `start_position_goal()` vẫn không auto-release. Test: `test_gui_position_buttons_release_motion_latch_first`.
+- HOME: `_home_go()` khóa latch, đổi `θ0` sang radian, gọi `start_position_goal(x0, y0, θ0, False)`; `_home_use_current()` lấy `snapshot()["pose"]`; `_home_set_initial()` gọi `link.set_odometry_pose()` rồi reset trail; `_reset_odometry()` đưa HOME về `(0,0,0°)`; `_maybe_auto_home()` chỉ chạy khi metrics `kind in ("square","circle")` và `state=="REACHED"`.
+- Profile lưu/khôi phục HOME dạng `{"x","y","theta_deg"}` optional, profile cũ không có `home` vẫn hợp lệ: `host/robot_host/profiles.py`, `host/tests/test_home.py`, `host/tests/test_profiles.py`.
+- Bản đồ canvas và PNG vẽ marker HOME tròn + hướng θ + chữ `H` màu tím.
+- CLI thêm `--init-pose X Y THETA_DEG`; sau `link.start()` gọi `set_odometry_pose(..., math.radians(theta_deg))`: `host/main.py`, `host/tests/test_cli.py::test_parse_args_accepts_init_pose`.
+- Overlay bản đồ: nét đứt tham chiếu + mục tiêu `D`; full-redraw khi đổi `run_seq`: `host/robot_host/gui.py`.
+- CLI suite chạy 6 bài, gồm `về HOME (0, 0, 0°)`: `host/main.py`.
+- CSV tự ghi khi `_finish()` với tên `pos_<kind>_<YYYYmmdd_HHMMSS>.csv`, thêm hậu tố nếu trùng, thư mục `pos_csv_dir` hoặc cwd: `host/robot_host/position.py`. Header 18 cột: `t_ms, x, y, theta_deg, xd, yd, thetad_deg, ex_r, ey_r, etheta_deg, vx_cmd, vy_cmd, w_cmd, rpm1_actual, rpm2_actual, rpm3_actual, rpm4_actual, state`.
 
-### F.5. Kết quả `--sim --pos-suite`
+### F.5. Kết quả `--sim --pos-suite` sau sửa A1/HOME
 
-Lệnh: `cd host && timeout 150s python3 -u main.py --sim --monitor --pos-suite --pos-csv-dir /tmp/opencode/pos-suite-final`. Tất cả dùng tham số mặc định của `RobotConfig`, không truyền cờ `--pos-*` nào khác.
+Lệnh: `cd host && python3 -u main.py --sim --monitor --pos-suite`. Tất cả dùng tham số mặc định của `RobotConfig`.
 
 | Bài | Trạng thái | Sai số dừng (m) | Sai số góc (°) | Thời gian (s) | Vọt lố (%) | RMS tròn (m) |
 |---|---|---:|---:|---:|---:|---:|
-| đi tới `(1, 0, 0°)` | `REACHED` | 0.007 | 0.3 | 3.14 | 0.0 | 0.000 |
-| đi tới `(1, 1, 0°)` | `REACHED` | 0.007 | 0.4 | 3.13 | 0.0 | 0.000 |
-| đi tới `(0, 0, 90°)` | `REACHED` | 0.008 | 0.7 | 4.23 | 0.0 | 0.000 |
-| hình vuông 1 m | `REACHED` | 0.008 | 0.4 | 8.78 | 0.0 | 0.000 |
-| đường tròn `r=0.5 m` | `REACHED` | 0.008 | 0.0 | 17.20 | 0.0 | 0.129 |
+| đi tới `(1, 0, 0°)` | `REACHED` | 0.008 | 0.3 | 3.16 | 0.0 | 0.000 |
+| đi tới `(1, 1, 0°)` | `REACHED` | 0.008 | 0.4 | 3.15 | 0.0 | 0.000 |
+| đi tới `(0, 0, 90°)` | `REACHED` | 0.008 | 0.5 | 4.07 | 0.0 | 0.000 |
+| hình vuông 1 m | `REACHED` | 0.007 | 0.7 | 8.52 | 0.0 | 0.000 |
+| đường tròn `r=0.5 m` | `REACHED` | 0.007 | 0.4 | 17.22 | 0.0 | 0.129 |
+| về HOME `(0, 0, 0°)` | `REACHED` | 0.002 | 2.0 | 1.58 | 27.3 | 0.000 |
 
-- Ngoài suite: `python3 -m pytest -q` → `327 passed`. Chạy riêng `--sim --pos-goal 1 0 0 --invert-vy --invert-omega` cũng `REACHED`, sai số cuối `0.007 m`, góc `0.3°`, `3.14 s`.
+- Bài 90° kết thúc `0.5°`, xác nhận lỗi độ/radian A1 đã được sửa.
+- `python3 -m pytest -q` → `390 passed`; `pio run -d firmware` → SUCCESS, RAM `2080/20480` (10.2%), Flash `29276/65536` (44.7%).
+- Vọt lố 27.3% của bài HOME là overshoot góc nhỏ quanh đích (dừng ở `2.0°`), không phải vọt vị trí; sai số vị trí cuối `0.002 m`.
 
 ### F.6. Hạn chế/rủi ro còn lại
 
-- Không có E-STOP cắt nguồn; STOP chỉ dừng điều khiển: `docs/uart_protocol.md:217-224`, `host/robot_host/gui.py:607-610`.
+- Không có E-STOP cắt nguồn; STOP chỉ dừng điều khiển: `docs/uart_protocol.md:217-224`, `host/robot_host/gui.py`.
 - Vòng ngoài phụ thuộc odometry bánh; trượt bánh gây trôi pose và không có IMU để hiệu chỉnh: `docs/architecture.md:153-154`.
-- `SimulatedLink` đảo `vx/vy` trước IK để khớp chiều world mô phỏng: `host/robot_host/sim_link.py:53-55`; robot thật cần hiệu chuẩn hình học và dấu bánh bằng `--invert-vy/--invert-omega`, chưa có phép đo thực trong repo.
-- Đường tròn là reference theo thời gian + P; RMS tại bán kính 0,5 m và tốc độ 0,2 m/s là `0.129 m`, không phải bám sát không sai số: bảng F.5.
-- `pos_v_min/pos_omega_min` bị bỏ qua khi đã vào vùng `at_target`, nhưng có thể gây vọt nhỏ ngay trước ngưỡng; suite mô phỏng ghi `0.0%`.
-- CSV được ghi đồng bộ trong `_finish()` khi đang giữ lock telemetry (`host/robot_host/position.py:345-366`, `host/robot_host/link.py:343-349`); ổ đĩa rất chậm có thể làm chậm pipeline telemetry.
-- Thông số chỉnh trên tab VỊ TRÍ không được lưu vào hồ sơ `profiles.py`; hồ sơ hiện chỉ gồm speed/PID/deadzone/theme: `host/robot_host/profiles.py:43-60`.
-- Báo cáo này phản ánh working tree sau review thủ công, vẫn chưa commit; firmware/ESP không bị sửa trong task vị trí.
+- `SimulatedLink` đảo `vx/vy` trước IK để khớp chiều world mô phỏng: `host/robot_host/sim_link.py`; robot thật cần hiệu chuẩn hình học và dấu bánh bằng `--invert-vy/--invert-omega`.
+- Đường tròn là reference theo thời gian + P; RMS tại bán kính 0,5 m và tốc độ 0,2 m/s là `0.129 m`, không phải bám sát không sai số.
+- `pos_v_min/pos_omega_min` bị bỏ qua khi đã vào vùng `at_target`, nhưng có thể gây vọt nhỏ ngay trước ngưỡng.
+- CSV được chụp snapshot trong `_finish()` và ghi bởi thread nền (`flush_csv_async`/`wait_csv`), không giữ `link._lock`; `run_monitor` chờ tối đa 1 s trước khi in metrics: `host/robot_host/position.py:405-432`, `host/robot_host/link.py:383-391`, `host/main.py`.
+- HOME tự động chỉ dành cho hình vuông/đường tròn và chỉ một lần mỗi `finished_seq`; không áp dụng cho bài `goal` để tránh quay về ngoài ý muốn.
 
 ## G. BỔ SUNG
 
@@ -614,7 +638,7 @@ Lệnh: `cd host && timeout 150s python3 -u main.py --sim --monitor --pos-suite 
 - CSV telemetry tab NHẬT KÝ: `t_ms, rpm1_actual, rpm2_actual, rpm3_actual, rpm4_actual, rpm1_setpoint, rpm2_setpoint, rpm3_setpoint, rpm4_setpoint` — `host/robot_host/gui.py:2635-2639`.
 - CSV biểu đồ telemetry: `time_s, rpm1_actual, rpm2_actual, rpm3_actual, rpm4_actual, rpm1_setpoint, rpm2_setpoint, rpm3_setpoint, rpm4_setpoint` — `host/robot_host/gui.py:3025-3029`.
 - CSV tab BẢN ĐỒ: `elapsed_s, x_m, y_m, heading_deg, vx_m_s, vy_m_s, omega_rad_s, total_distance_m` — `host/robot_host/gui.py:3915-3926`.
-- CSV `pos_*.csv`: `t_ms, x, y, theta_deg, xd, yd, thetad_deg, ex_r, ey_r, etheta_deg, vx_cmd, vy_cmd, w_cmd, rpm1_actual, rpm2_actual, rpm3_actual, rpm4_actual, state` — `host/robot_host/position.py:21-40`, writer tại `host/robot_host/position.py:548-560`.
+- CSV `pos_*.csv`: `t_ms, x, y, theta_deg, xd, yd, thetad_deg, ex_r, ey_r, etheta_deg, vx_cmd, vy_cmd, w_cmd, rpm1_actual, rpm2_actual, rpm3_actual, rpm4_actual, state` — `host/robot_host/position.py:21-40`, writer tại `host/robot_host/position.py:608-623`.
 
 ### G.6. Công thức tab XUNG
 

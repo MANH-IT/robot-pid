@@ -86,7 +86,7 @@ Trên Linux, nếu nhãn hiện chữ dạng `\uXXXX`, Tk đang thiếu Xft. V�
 
 Phím tắt: `W/S` tiến-lùi, `A/D` đi ngang, `Q/E` xoay, `Space` gửi `STOP` (dừng điều khiển)
 (phím hoạt động cả khi focus ở slider/ô nhập; có Caps Lock/IME cũng nhận).
-Tab **RPM trực tiếp** gửi 4 RPM riêng và chỉnh PID online.
+Tab **RPM trực tiếp** gửi 4 RPM riêng và chỉnh PID online; card **KIỂM TRA DẤU** chạy duty nhỏ và đọc RPM hồi tiếp để kiểm tra dấu encoder/motor. CLI tương đương: `python3 main.py --port COM9 --sign-check 1`.
 Tab **XUNG** phát xung bậc thang/xung vuông (biên độ, độ rộng, chu kỳ, số xung)
 cho một bánh hoặc cả 4 để đo đáp ứng PID realtime; tự dừng khi WASD/STOP/ẩn cửa sổ.
 Sau mỗi lần chạy, tab XUNG hiện **rise time / overshoot / settling / sai số xác lập**
@@ -106,11 +106,14 @@ hướng/vector vận tốc, displacement và tổng quãng đường; có pan/z
 bật/tắt lưới, xóa trail (không reset odometry) và xuất CSV/PNG.
 Tab **VỊ TRÍ** điều khiển cascade trên host: nhập `x_d`, `y_d`, `θ_d` (độ), chọn
 `tương đối`, rồi bấm **Đi tới**; có sẵn nút hình vuông 1 m, đường tròn r=0,5 m và
-**Hủy**. Tham số vòng ngoài chỉnh trực tiếp trên tab, mỗi lần chạy hiện sai số,
-thời gian, vọt lố/RMS và tự lưu CSV 18 cột. Bản đồ vẽ nét đứt quỹ đạo tham chiếu
-và mục tiêu; WASD/QE, `Space`, mất telemetry hoặc mất kết nối sẽ hủy mục tiêu.
+**Hủy**. Card **HOME / VỊ TRÍ BAN ĐẦU** cho phép đặt `x0/y0/θ0`, lấy vị trí hiện tại
+làm HOME, về HOME, hoặc tự về HOME sau khi xong hình vuông/đường tròn. Tham số vòng
+ngoài chỉnh trực tiếp trên tab, mỗi lần chạy hiện sai số, thời gian, vọt lố/RMS và
+tự lưu CSV 18 cột. Bản đồ vẽ nét đứt quỹ đạo tham chiếu, mục tiêu và marker HOME;
+WASD/QE, `Space`, mất telemetry hoặc mất kết nối sẽ hủy mục tiêu.
 CLI tương đương: `python3 main.py --sim --pos-goal 1 0 0`,
-`--pos-shape square|circle`, `--pos-suite` (3 điểm + square + circle). Cờ
+`--init-pose X Y THETA_DEG`, `--pos-shape square|circle`, `--pos-suite` (3 điểm +
+square + circle + về HOME). Cờ
 `--pos-kpx`, `--pos-kpy`, `--pos-kp-theta`, `--pos-v-max`, `--pos-omega-max`,
 `--pos-v-min`, `--pos-omega-min`, `--pos-a-max`, `--pos-alpha-max`, `--pos-eps`,
 `--pos-eps-theta-deg`, `--pos-hold-time`, `--pos-timeout`, `--pos-circle-radius`,
@@ -167,7 +170,7 @@ pio run -t upload --upload-port COMx
 
 STM32F103C8T6 chỉ hỗ trợ USART1 ở ROM Bootloader (AN2606), không hỗ trợ USART2. Theo cấu hình trong repo: BOOT0=1, BOOT1/PB2=0; USB-TTL 3,3 V TX→PA10, RX→PA9, GND chung; sau khi nạp gạt BOOT0=0 rồi reset.
 
-**Trước khi nạp qua UART: ngắt nguồn động cơ 12 V và rút dây RPWM2/RPWM3 khỏi driver.** PA9/PA10 dùng chung với RPWM2/RPWM3 của BTS7960 (xem ghi chú trong `firmware/platformio.ini`).
+**Trước khi nạp qua UART: ngắt nguồn động cơ 12 V và rút dây LPWM M2 (FR)/RPWM M4 (RR) khỏi driver.** PA9/PA10 dùng chung với LPWM M2/RPWM M4 của BTS7960 (xem ghi chú trong `firmware/platformio.ini`).
 
 Để nạp bằng ST-Link, chọn env `bluepill_f103c8` (`upload_protocol = stlink`):
 
@@ -217,7 +220,8 @@ STM32 → Host, 25 Hz:
 
 ```
 T,<t_ms>,<rpm_actual_x10 x4>,<rpm_setpoint_x10 x4>\n
-F,<code>,<mask>\n           # chỉ khi latch fault đổi; F,0,0 sau FRST thành công
+F,<code>,<mask>\n           # khi latch fault đổi; lặp mỗi 1 s khi còn fault; F,0,0 sau FRST thành công
+O,<rx_dropped>,<line_overflow>\n  # chỉ khi bộ đếm tràn đổi, tối đa 1 lần/giây; chỉ nhận qua USB-UART
 FRST,ERR,NOFAULT\n          # hoặc FRST,ERR,UNSAFE
 ```
 

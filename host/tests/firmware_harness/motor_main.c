@@ -22,6 +22,7 @@ int main(void)
     htim3.Instance = TIM3;
     harness_reset();
     motor_init();
+    CHECK(harness_gpio_level[0][5] == GPIO_PIN_RESET);
     CHECK(harness_moe_count > 0u);
     CHECK(harness_compare_count == 8u);
     for (i = 0u; i < harness_compare_count; i++) {
@@ -36,6 +37,12 @@ int main(void)
     CHECK(harness_compare_channel(1u) == TIM_CHANNEL_2);
     CHECK(harness_compare_value(0u) > 0u);
     CHECK(harness_compare_value(1u) == 0u);
+
+    harness_reset();
+    motor_driver_enable(1u);
+    CHECK(harness_gpio_level[0][5] == GPIO_PIN_SET);
+    motor_driver_enable(0u);
+    CHECK(harness_gpio_level[0][5] == GPIO_PIN_RESET);
 
     harness_reset();
     motor_stop_all();

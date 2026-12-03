@@ -48,8 +48,6 @@ int main(void)
      * tránh ISR chạy khi htim/protocol/control chưa sẵn sàng. */
     control_init();
 
-    HAL_GPIO_WritePin(DRV_EN_PORT, DRV_EN_PIN, GPIO_PIN_SET);
-
     protocol_init();
     MX_EXTI_NVIC_Init();
     MX_IWDG_Init();
@@ -61,8 +59,8 @@ int main(void)
     while (1) {
         uint32_t now;
         protocol_process();
-        HAL_IWDG_Refresh(&hiwdg);
         now = HAL_GetTick();
+        protocol_process_overflows();
 
         if ((uint32_t)(now - last_control) >= ROBOT_CONTROL_PERIOD_MS) {
             float dt = (float)(now - last_control) / 1000.0f;
@@ -72,6 +70,7 @@ int main(void)
             enabled = protocol_is_alive(now);
             control_step(dt, enabled);
             protocol_process_fault_event();
+            HAL_IWDG_Refresh(&hiwdg);
         }
 
         if ((uint32_t)(now - last_telemetry) >= ROBOT_TELEMETRY_PERIOD_MS) {
@@ -84,6 +83,7 @@ int main(void)
             led_on = led_on ? 0u : 1u;
             HAL_GPIO_WritePin(LED_PORT, LED_PIN, led_on ? GPIO_PIN_RESET : GPIO_PIN_SET);
         }
+        protocol_tx_pump();
     }
 }
 
@@ -257,6 +257,7 @@ static void MX_GPIO_Init(void)
     init.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(LED_PORT, &init);
 
+    HAL_GPIO_WritePin(DRV_EN_PORT, DRV_EN_PIN, GPIO_PIN_RESET);
     init.Pin = DRV_EN_PIN;
     init.Mode = GPIO_MODE_OUTPUT_PP;
     init.Pull = GPIO_NOPULL;
@@ -305,7 +306,8 @@ static void MX_EXTI_NVIC_Init(void)
 static void MX_IWDG_Init(void)
 {
     /* IWDG: LSI 40 kHz / 64 = 625 Hz, reload 625 -> timeout ~1 s.
-     * Main loop refresh mỗi vòng (10 ms). Nếu firmware treo, MCU tự reset.
+     * Chỉ refresh sau khi control_step() thực sự chạy trong một tick mới.
+     * Nếu vòng điều khiển treo/không tiến triển, MCU tự reset.
      * Lưu ý khi debug bằng ST-Link: dừng CPU >1 s sẽ bị IWDG reset. */
     hiwdg.Instance = IWDG;
     hiwdg.Init.Prescaler = IWDG_PRESCALER_64;

@@ -21,6 +21,7 @@ static float target_rpm[MOTOR_COUNT];
 static float actual_rpm[MOTOR_COUNT];
 static uint32_t no_feedback_ms[MOTOR_COUNT];
 static uint32_t signal_fault_ms[MOTOR_COUNT];
+static uint32_t runaway_ms[MOTOR_COUNT];
 static uint32_t encoder_activity_ms[MOTOR_COUNT];
 static uint32_t post_reset_activity_ms[MOTOR_COUNT];
 static uint8_t encoder_recovery_samples[MOTOR_COUNT];
@@ -29,6 +30,7 @@ static uint32_t post_reset_arm_ms;
 static uint8_t feedback_fault;
 static uint8_t feedback_fault_mask;
 static uint8_t fault_code;
+static uint8_t stop_latched;
 static uint8_t manual_active;
 static uint8_t manual_index;
 static float manual_duty;
@@ -134,7 +136,9 @@ static void halt_all(void)
     uint8_t index;
 
     manual_active = 0u;
+    stop_latched = 1u;
     motor_stop_all();
+    motor_driver_enable(0u);
     for (index = 0u; index < MOTOR_COUNT; index++) {
         target_rpm[index] = 0.0f;
         pid_reset(&pids[index], actual_rpm[index]);
@@ -151,6 +155,7 @@ static void clear_feedback_state(void)
     for (index = 0u; index < MOTOR_COUNT; index++) {
         no_feedback_ms[index] = 0u;
         signal_fault_ms[index] = 0u;
+        runaway_ms[index] = 0u;
         encoder_clear_signal_fault((MotorId)index);
     }
 }
@@ -180,29 +185,59 @@ void control_init(void)
 
     manual_index = MOTOR_M1;
     manual_duty = 0.0f;
+    stop_latched = 1u;
     clear_feedback_state();
     clear_encoder_health();
+    arm_post_reset(HAL_GetTick());
 
     motor_init();
 }
 
-/* Có lệnh chạy nhưng encoder không có xung hoặc tín hiệu A/B sai quá lâu → chốt dừng. */
 static void monitor_feedback(float dt)
 {
     uint8_t index;
     uint8_t wheel_mask = 0u;
+    uint8_t runaway_mask = 0u;
     uint32_t step_ms = (uint32_t)(dt * 1000.0f + 0.5f);
 
-    if (manual_active) {
-        for (index = 0u; index < MOTOR_COUNT; index++) {
-            no_feedback_ms[index] = 0u;
-            signal_fault_ms[index] = 0u;
+    for (index = 0u; index < MOTOR_COUNT; index++) {
+        float duty = motor_get_applied_duty(index);
+        float rpm = actual_rpm[index];
+        uint8_t opposite = (fabsf(rpm) > RUNAWAY_RPM_THRESHOLD &&
+                            fabsf(duty) > RUNAWAY_DUTY_THRESHOLD &&
+                            rpm * duty < 0.0f) ? 1u : 0u;
+        uint8_t free_spin = (!manual_active && target_rpm[index] == 0.0f &&
+                             fabsf(rpm) > RUNAWAY_ZERO_TARGET_RPM) ? 1u : 0u;
+
+        if (opposite || free_spin) {
+            runaway_ms[index] += step_ms;
+        } else {
+            runaway_ms[index] = 0u;
         }
+        if (runaway_ms[index] >= RUNAWAY_CONFIRM_MS) {
+            runaway_mask |= (uint8_t)(1u << index);
+        }
+    }
+
+    if (runaway_mask != 0u && !feedback_fault) {
+        feedback_fault = 1u;
+        feedback_fault_mask = runaway_mask;
+        fault_code = FAULT_RUNAWAY;
+        halt_all();
+        clear_encoder_health();
+        arm_post_reset(HAL_GetTick());
         return;
     }
 
     for (index = 0u; index < MOTOR_COUNT; index++) {
-        uint8_t commanded = fabsf(target_rpm[index]) > ENCODER_FAULT_TARGET_RPM ? 1u : 0u;
+        uint8_t commanded;
+
+        if (manual_active) {
+            commanded = (index == manual_index &&
+                         fabsf(manual_duty) >= MANUAL_ENCODER_DUTY_THRESHOLD) ? 1u : 0u;
+        } else {
+            commanded = fabsf(target_rpm[index]) > ENCODER_FAULT_TARGET_RPM ? 1u : 0u;
+        }
 
         if (!commanded) {
             no_feedback_ms[index] = 0u;
@@ -308,7 +343,11 @@ void control_set_wheel_rpm(const float rpm[MOTOR_COUNT])
         }
     }
     for (index = 0u; index < MOTOR_COUNT; index++) {
-        target_rpm[index] = clampf(rpm[index], -MAX_WHEEL_RPM, MAX_WHEEL_RPM);
+        float value = clampf(rpm[index], -MAX_WHEEL_RPM, MAX_WHEEL_RPM);
+        target_rpm[index] = value;
+        if (value != 0.0f) {
+            stop_latched = 0u;
+        }
     }
 }
 
@@ -335,7 +374,7 @@ void control_step(float dt, uint8_t enabled)
 
     monitor_feedback(dt);
 
-    if (!enabled || feedback_fault) {
+    if (!enabled || feedback_fault || stop_latched) {
         halt_all();
         return;
     }
@@ -343,6 +382,12 @@ void control_step(float dt, uint8_t enabled)
     pid_dt = dt > 0.05f ? 0.05f : dt;
 
     if (manual_active) {
+        if (fabsf(manual_duty) <= 0.0f) {
+            motor_stop_all();
+            motor_driver_enable(0u);
+            return;
+        }
+        motor_driver_enable(1u);
         for (index = 0u; index < MOTOR_COUNT; index++) {
             if (index != manual_index) {
                 motor_set(index, 0.0f);
@@ -355,9 +400,25 @@ void control_step(float dt, uint8_t enabled)
     {
         float outputs[MOTOR_COUNT];
         uint32_t primask;
+        uint8_t any_target = 0u;
 
         for (index = 0u; index < MOTOR_COUNT; index++) {
-            outputs[index] = pid_update(&pids[index], target_rpm[index], actual_rpm[index], pid_dt);
+            if (target_rpm[index] != 0.0f) {
+                any_target = 1u;
+            }
+        }
+        if (!any_target) {
+            motor_stop_all();
+            motor_driver_enable(0u);
+            return;
+        }
+
+        motor_driver_enable(1u);
+
+        for (index = 0u; index < MOTOR_COUNT; index++) {
+            outputs[index] = (target_rpm[index] == 0.0f)
+                ? 0.0f
+                : pid_update(&pids[index], target_rpm[index], actual_rpm[index], pid_dt);
         }
 
         /* Chốt ngắn vùng ghi PWM để ISR encoder không làm gián đoạn. */
@@ -388,6 +449,9 @@ uint8_t control_fault_reset_is_safe(void)
         if (target_rpm[index] != 0.0f) {
             return 0u;
         }
+        if (fabsf(actual_rpm[index]) > FAULT_RESET_STOPPED_RPM) {
+            return 0u;
+        }
     }
     if (!encoder_health_ready(HAL_GetTick())) {
         return 0u;
@@ -416,6 +480,11 @@ uint8_t control_get_fault_wheel_mask(void)
     return feedback_fault_mask;
 }
 
+uint8_t control_is_stop_latched(void)
+{
+    return stop_latched;
+}
+
 void control_set_manual(uint8_t index, float duty)
 {
     if (index >= MOTOR_COUNT || feedback_fault) {
@@ -438,6 +507,9 @@ void control_set_manual(uint8_t index, float duty)
     }
     manual_active = 1u;
     manual_duty = clampf(duty, -MOTOR_DUTY_LIMIT, MOTOR_DUTY_LIMIT);
+    if (manual_duty != 0.0f) {
+        stop_latched = 0u;
+    }
 }
 
 void control_encoder_isr(uint8_t index)

@@ -28,19 +28,25 @@ class SerialLink(RobotLink):
         writer.start()
 
     def _send_stop_now(self):
+        with self._lock:
+            self._pending_stop = False
+        with self._serial_lock:
+            connected = self._serial is not None
+        if connected:
+            worker = threading.Thread(target=self._flush_stop_now, name="serial-stop", daemon=True)
+            worker.start()
+        return connected
+
+    def _flush_stop_now(self):
         with self._serial_lock:
             ser = self._serial
             if ser is None:
-                return False
+                return
             try:
                 ser.write(format_stop().encode("ascii"))
                 ser.flush()
             except Exception:
-                return False
-        with self._lock:
-            if self._pending_stop:
-                self._pending_stop = False
-        return True
+                return
 
     def _reader_loop(self):
         try:
@@ -96,22 +102,32 @@ class SerialLink(RobotLink):
         command_period = self.config.command_period_s
         while not self._stop_event.is_set():
             started = time.monotonic()
-            kind, line = self._peek_command()
+            with self._lock:
+                generation = self._operator_epoch
+                kind, line = self._peek_command()
             error = None
+            wrote = False
             with self._serial_lock:
                 ser = self._serial
                 if ser is not None:
+                    with self._lock:
+                        if generation != self._operator_epoch:
+                            kind, line = "stop", format_stop()
                     try:
                         ser.write(line.encode("ascii"))
                         if kind == "stop":
                             ser.flush()
                     except Exception as exc:
                         error = exc
+                    else:
+                        wrote = True
             if error is not None:
                 self._set_connected(False, str(error))
                 self.stop()
-            elif ser is not None:
-                self._commit_command(kind, expected_line=line)
+            elif wrote:
+                with self._lock:
+                    if generation == self._operator_epoch:
+                        self._commit_command(kind, expected_line=line)
             elapsed = time.monotonic() - started
             remaining = command_period - elapsed
             if remaining > 0.0:

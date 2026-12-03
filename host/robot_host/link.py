@@ -1,5 +1,6 @@
 """Lớp liên kết chung giữa GUI và robot (serial thật hoặc mô phỏng)."""
 
+import math
 import threading
 import time
 from collections import deque
@@ -16,6 +17,7 @@ from .protocol import (
     format_rpm,
     format_stop,
     parse_fault_event,
+    parse_overflow_event,
     parse_reset_response,
 )
 
@@ -23,6 +25,14 @@ SAFETY_NORMAL = "NORMAL"
 SAFETY_STALE_LATCHED = "STALE_LATCHED"
 SAFETY_WAITING_FOR_OPERATOR = "WAITING_FOR_OPERATOR"
 SAFETY_RESUMED = "RESUMED"
+PENDING_LINE_LIMIT = 64
+
+
+def _finite_values(values):
+    try:
+        return all(math.isfinite(float(value)) for value in values)
+    except (TypeError, ValueError):
+        return False
 
 
 class RobotLink(object):
@@ -32,7 +42,7 @@ class RobotLink(object):
     - Thread-safe với lock"""
     def __init__(self, config):
         self.config = config
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._stop_event = threading.Event()
         self._telemetry = None
         self._telemetry_monotonic = 0.0
@@ -49,13 +59,16 @@ class RobotLink(object):
         self._pending_stop = False
         self._pending_reset_fault = False
         self._pending_ping = False
-        self._pending_lines = deque()
+        self._pending_lines = deque(maxlen=PENDING_LINE_LIMIT)
         self._fault_code = 0
         self._fault_mask = 0
+        self._rx_dropped = 0
+        self._line_overflow = 0
         self._reset_ok = None
         self._reset_error = ""
         self.odometry = Odometry(config)
         self.position = PositionController(config)
+        self.position.defer_csv = True
         self._position_last_t_ms = None
 
     def start(self):
@@ -84,6 +97,8 @@ class RobotLink(object):
             return self._operator_epoch
 
     def set_velocity(self, vx, vy, omega, epoch=None):
+        if not _finite_values((vx, vy, omega)):
+            return False
         values = (float(vx), float(vy), float(omega))
         with self._lock:
             self._refresh_safety_locked()
@@ -91,6 +106,8 @@ class RobotLink(object):
             return self._set_velocity_locked(values, epoch)
 
     def set_rpm(self, rpm1, rpm2, rpm3, rpm4, epoch=None):
+        if not _finite_values((rpm1, rpm2, rpm3, rpm4)):
+            return False
         values = (float(rpm1), float(rpm2), float(rpm3), float(rpm4))
         with self._lock:
             self._refresh_safety_locked()
@@ -98,6 +115,8 @@ class RobotLink(object):
             return self._set_rpm_locked(values, epoch)
 
     def set_manual(self, index, duty, epoch=None):
+        if not _finite_values((duty,)):
+            return False
         duty_value = float(duty)
         with self._lock:
             self._refresh_safety_locked()
@@ -105,6 +124,8 @@ class RobotLink(object):
             return self._set_manual_locked(int(index), duty_value, epoch)
 
     def operator_set_velocity(self, vx, vy, omega):
+        if not _finite_values((vx, vy, omega)):
+            return False
         values = (float(vx), float(vy), float(omega))
         with self._lock:
             if not self._refresh_safety_locked():
@@ -113,6 +134,8 @@ class RobotLink(object):
             return self._set_velocity_locked(values, self._operator_epoch)
 
     def operator_set_rpm(self, rpm1, rpm2, rpm3, rpm4):
+        if not _finite_values((rpm1, rpm2, rpm3, rpm4)):
+            return False
         values = (float(rpm1), float(rpm2), float(rpm3), float(rpm4))
         with self._lock:
             if not self._refresh_safety_locked():
@@ -121,6 +144,8 @@ class RobotLink(object):
             return self._set_rpm_locked(values, self._operator_epoch)
 
     def operator_set_manual(self, index, duty):
+        if not _finite_values((duty,)):
+            return False
         duty_value = float(duty)
         with self._lock:
             if not self._refresh_safety_locked():
@@ -137,8 +162,23 @@ class RobotLink(object):
             self._target_velocity = (0.0, 0.0, 0.0)
             self._target_rpm = (0.0, 0.0, 0.0, 0.0)
             self._manual = (1, 0.0)
+            self._motion_latch_active = True
+            if self._telemetry_fresh_locked():
+                self._safety_state = SAFETY_WAITING_FOR_OPERATOR
             self._pending_stop = True
         self._send_stop_now()
+
+    def release_motion_latch(self):
+        """Bỏ latch STOP để chế độ monitor có thể phát lệnh chuyển động.
+
+        Chỉ bỏ khi telemetry còn tươi; trả về True nếu đã sẵn sàng nhận lệnh."""
+        with self._lock:
+            if not self._refresh_safety_locked():
+                return False
+            if self._motion_latch_active:
+                self._motion_latch_active = False
+                self._safety_state = SAFETY_RESUMED
+            return True
 
     def clear_session_commands(self):
         with self._lock:
@@ -155,6 +195,9 @@ class RobotLink(object):
             self._target_velocity = (0.0, 0.0, 0.0)
             self._target_rpm = (0.0, 0.0, 0.0, 0.0)
             self._manual = (1, 0.0)
+            self._motion_latch_active = True
+            if self._telemetry_fresh_locked():
+                self._safety_state = SAFETY_WAITING_FOR_OPERATOR
             self._pending_stop = True
             self._pending_reset_fault = True
 
@@ -168,7 +211,8 @@ class RobotLink(object):
             if not self._telemetry_fresh_locked() or self._motion_latch_active:
                 self._abort_position_and_stop_locked()
                 return False
-            self.position.begin_goal(self.odometry.pose.copy(), x, y, theta, relative)
+            if not self.position.begin_goal(self.odometry.pose.copy(), x, y, theta, relative):
+                return False
             self._position_last_t_ms = None
             self._mode = "velocity"
             self._target_velocity = (0.0, 0.0, 0.0)
@@ -179,7 +223,8 @@ class RobotLink(object):
             if not self._telemetry_fresh_locked() or self._motion_latch_active:
                 self._abort_position_and_stop_locked()
                 return False
-            self.position.begin_line(self.odometry.pose.copy(), x, y, theta, relative)
+            if not self.position.begin_line(self.odometry.pose.copy(), x, y, theta, relative):
+                return False
             self._position_last_t_ms = None
             self._mode = "velocity"
             self._target_velocity = (0.0, 0.0, 0.0)
@@ -190,7 +235,8 @@ class RobotLink(object):
             if not self._telemetry_fresh_locked() or self._motion_latch_active:
                 self._abort_position_and_stop_locked()
                 return False
-            self.position.begin_square(self.odometry.pose.copy(), size)
+            if not self.position.begin_square(self.odometry.pose.copy(), size):
+                return False
             self._position_last_t_ms = None
             self._mode = "velocity"
             self._target_velocity = (0.0, 0.0, 0.0)
@@ -201,7 +247,8 @@ class RobotLink(object):
             if not self._telemetry_fresh_locked() or self._motion_latch_active:
                 self._abort_position_and_stop_locked()
                 return False
-            self.position.begin_circle(self.odometry.pose.copy(), radius=radius, speed=speed)
+            if not self.position.begin_circle(self.odometry.pose.copy(), radius=radius, speed=speed):
+                return False
             self._position_last_t_ms = None
             self._mode = "velocity"
             self._target_velocity = (0.0, 0.0, 0.0)
@@ -214,7 +261,8 @@ class RobotLink(object):
             self._operator_epoch += 1
             self._clear_motion_targets_locked()
             self._pending_stop = True
-            return changed
+        self._send_stop_now()
+        return changed
 
     def position_snapshot(self):
         with self._lock:
@@ -249,16 +297,36 @@ class RobotLink(object):
         self._set_velocity_locked(command, self._operator_epoch)
 
     def set_pid(self, index, kp, ki, kd):
+        if not _finite_values((kp, ki, kd)):
+            return False
         with self._lock:
             self._pending_lines.append(format_pid(index, kp, ki, kd))
+        return True
 
     def set_deadzone(self, index, deadzone):
+        if not _finite_values((deadzone,)):
+            return False
         with self._lock:
             self._pending_lines.append(format_deadzone(index, deadzone))
+        return True
+
+    def set_odometry_pose(self, x, y, theta=0.0):
+        """Đặt pose odometry hiện tại (m, m, rad) để thiết lập HOME/gốc tọa độ."""
+        if not _finite_values((x, y, theta)):
+            return False
+        with self._lock:
+            return self.odometry.set_pose(float(x), float(y), float(theta))
 
     def reset_odometry(self):
         with self._lock:
+            changed = self.position.abort()
+            if changed:
+                self._operator_epoch += 1
+                self._clear_motion_targets_locked()
+                self._pending_stop = True
             self.odometry.reset()
+        if changed:
+            self._send_stop_now()
 
     def _telemetry_fresh_locked(self):
         if self._telemetry is None:
@@ -293,6 +361,8 @@ class RobotLink(object):
         return epoch is not None and epoch == self._operator_epoch
 
     def _set_velocity_locked(self, values, epoch):
+        if not _finite_values(values):
+            return False
         if not self._operator_epoch_matches_locked(epoch):
             return False
         if not self._operator_command_allowed_locked(any(value != 0.0 for value in values)):
@@ -302,6 +372,8 @@ class RobotLink(object):
         return True
 
     def _set_rpm_locked(self, values, epoch):
+        if not _finite_values(values):
+            return False
         if not self._operator_epoch_matches_locked(epoch):
             return False
         if not self._operator_command_allowed_locked(any(value != 0.0 for value in values)):
@@ -311,6 +383,8 @@ class RobotLink(object):
         return True
 
     def _set_manual_locked(self, index, duty_value, epoch):
+        if not _finite_values((duty_value,)):
+            return False
         if not self._operator_epoch_matches_locked(epoch):
             return False
         if not self._operator_command_allowed_locked(duty_value != 0.0):
@@ -352,6 +426,7 @@ class RobotLink(object):
             self.odometry.update(telemetry.rpm_actual, telemetry.t_ms)
             self._refresh_safety_locked()
             self._step_position_locked(telemetry)
+        self.position.flush_csv_async()
 
     def _handle_incoming_line(self, line):
         event = parse_fault_event(line)
@@ -362,6 +437,12 @@ class RobotLink(object):
                 if event.code == 0:
                     self._reset_ok = True
                     self._reset_error = ""
+            return True
+        overflow = parse_overflow_event(line)
+        if overflow is not None:
+            with self._lock:
+                self._rx_dropped = overflow.rx_dropped
+                self._line_overflow = overflow.line_overflow
             return True
         response = parse_reset_response(line)
         if response is not None:
@@ -463,6 +544,8 @@ class RobotLink(object):
                 "safety_latched": self._motion_latch_active,
                 "fault_code": self._fault_code,
                 "fault_mask": self._fault_mask,
+                "rx_dropped": self._rx_dropped,
+                "line_overflow": self._line_overflow,
                 "reset_ok": self._reset_ok,
                 "reset_error": self._reset_error,
                 "position": self.position.snapshot(),

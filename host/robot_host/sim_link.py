@@ -14,7 +14,7 @@ class SimulatedLink(RobotLink):
     """Mô phỏng robot để thử GUI/động học khi chưa có phần cứng.
     - Mô phỏng PID với time constant
     - Thêm nhiễu Gaussian
-    - Emit telemetry 50 Hz"""
+    - Emit telemetry 25 Hz"""
     def __init__(self, config, time_constant_s=0.08, noise_rpm=0.8, seed=1):
         RobotLink.__init__(self, config)
         self._telemetry = Telemetry(0, [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0])
@@ -48,14 +48,19 @@ class SimulatedLink(RobotLink):
             result = [0.0, 0.0, 0.0, 0.0]
             result[index] = float(manual[1]) * self.config.max_wheel_rpm
             return result
+        # Mô phỏng đảo dấu vx,vy để khớp quy ước bản đồ/thế giới của host và
+        # giúp trajectory tiến đúng hướng trong sim; omega giữ nguyên vì quy ước
+        # quay đã thống nhất với odometry/kinematics ở tầng host.
         return inverse_kinematics(-velocity[0], -velocity[1], velocity[2], self.config)
 
     def _position_motion_command_locked(self, vx, vy, omega):
+        # Đảo ngược quy ước sim ở biên vòng vị trí để lệnh vx,vy từ controller
+        # (hệ thế giới/robot host) được mô phỏng đúng hướng.
         return -float(vx), -float(vy), float(omega)
 
     def _loop(self):
         dt = 0.01
-        emit_period = 0.02
+        emit_period = 0.04
         next_emit = 0.0
         next_tick = time.monotonic()
         alpha = 1.0 - math.exp(-dt / max(self.time_constant_s, 1e-6))

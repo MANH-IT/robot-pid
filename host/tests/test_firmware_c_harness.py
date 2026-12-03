@@ -102,6 +102,17 @@ def test_motor_logic_harness(tmp_path):
     )
 
 
+def test_pid_logic_harness(tmp_path):
+    _build_and_run(
+        tmp_path,
+        "pid_harness",
+        [
+            ROOT / "firmware" / "src" / "pid.c",
+            HARNESS / "pid_main.c",
+        ],
+    )
+
+
 def test_tcp_bridge_logic_harness(tmp_path):
     binary = _build_cpp(
         tmp_path,

@@ -53,25 +53,25 @@ def make_profile(
     theme,
     speed_max=1.2,
     turn_max=2.5,
+    home=None,
 ):
-    return validate_profile(
-        {
-            "version": PROFILE_VERSION,
-            "name": name,
-            "saved_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
-            "motion": {"speed": speed, "turn": turn},
-            "pid": {
-                "wheel": pid_wheel,
-                "kp": kp,
-                "ki": ki,
-                "kd": kd,
-            },
-            "deadzone": {"wheel": deadzone_wheel, "value": deadzone},
-            "theme": theme,
+    data = {
+        "version": PROFILE_VERSION,
+        "name": name,
+        "saved_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "motion": {"speed": speed, "turn": turn},
+        "pid": {
+            "wheel": pid_wheel,
+            "kp": kp,
+            "ki": ki,
+            "kd": kd,
         },
-        speed_max=speed_max,
-        turn_max=turn_max,
-    )
+        "deadzone": {"wheel": deadzone_wheel, "value": deadzone},
+        "theme": theme,
+    }
+    if home is not None:
+        data["home"] = home
+    return validate_profile(data, speed_max=speed_max, turn_max=turn_max)
 
 
 def _number(value, label):
@@ -98,6 +98,16 @@ def _bounded(value, label, low, high):
     if not low <= value <= high:
         raise ProfileError("%s phải nằm trong %g..%g" % (label, low, high))
     return value
+
+
+def _home(value):
+    if not isinstance(value, dict):
+        raise ProfileError("HOME phải là một JSON object")
+    return {
+        "x": _number(value.get("x"), "HOME x"),
+        "y": _number(value.get("y"), "HOME y"),
+        "theta_deg": _number(value.get("theta_deg"), "HOME theta"),
+    }
 
 
 def validate_profile(data, speed_max=1.2, turn_max=2.5):
@@ -128,7 +138,7 @@ def validate_profile(data, speed_max=1.2, turn_max=2.5):
 
     name = " ".join(str(data.get("name") or "Hồ sơ").split())[:80] or "Hồ sơ"
     saved_at = str(data.get("saved_at") or "")
-    return {
+    result = {
         "version": PROFILE_VERSION,
         "name": name,
         "saved_at": saved_at,
@@ -137,6 +147,9 @@ def validate_profile(data, speed_max=1.2, turn_max=2.5):
         "deadzone": {"wheel": deadzone_wheel, "value": deadzone_value},
         "theme": theme,
     }
+    if "home" in data:
+        result["home"] = _home(data.get("home"))
+    return result
 
 
 def save_profile(path, profile, speed_max=1.2, turn_max=2.5):

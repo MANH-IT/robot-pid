@@ -92,6 +92,45 @@ class RobotConfig(object):
         self.pos_circle_radius = float(pos_circle_radius)
         self.pos_circle_speed = float(pos_circle_speed)
         self.pos_csv_dir = str(pos_csv_dir)
+        self._validate()
+
+    def _validate(self):
+        positive = (
+            "wheel_radius_m",
+            "wheelbase_m",
+            "track_width_m",
+            "max_wheel_rpm",
+            "command_rate_hz",
+            "telemetry_timeout_s",
+            "max_linear_speed",
+            "max_angular_speed",
+        )
+        for name in positive:
+            value = float(getattr(self, name))
+            if not math.isfinite(value) or value <= 0.0:
+                raise ValueError("%s phải là số dương hữu hạn" % name)
+        if self.counts_per_rev <= 0:
+            raise ValueError("counts_per_rev phải là số nguyên dương")
+        finite = (
+            "pos_kpx",
+            "pos_kpy",
+            "pos_kp_theta",
+            "pos_v_max",
+            "pos_omega_max",
+            "pos_v_min",
+            "pos_omega_min",
+            "pos_a_max",
+            "pos_alpha_max",
+            "pos_eps",
+            "pos_eps_theta_deg",
+            "pos_hold_time",
+            "pos_timeout",
+            "pos_circle_radius",
+            "pos_circle_speed",
+        )
+        for name in finite:
+            if not math.isfinite(float(getattr(self, name))):
+                raise ValueError("%s phải là số hữu hạn" % name)
 
     @property
     def yaw_arm_m(self):
@@ -168,4 +207,20 @@ class RobotConfig(object):
             pos_circle_radius=self.pos_circle_radius,
             pos_circle_speed=self.pos_circle_speed,
             pos_csv_dir=self.pos_csv_dir,
+        )
+
+    def __repr__(self):
+        return (
+            "<%s transport=%r serial_port=%r tcp_host=%r tcp_port=%r "
+            "wheel_radius_m=%r wheelbase_m=%r track_width_m=%r>"
+            % (
+                self.__class__.__name__,
+                self.transport,
+                self.serial_port,
+                self.tcp_host,
+                self.tcp_port,
+                self.wheel_radius_m,
+                self.wheelbase_m,
+                self.track_width_m,
+            )
         )

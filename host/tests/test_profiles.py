@@ -65,6 +65,21 @@ def test_validation_rejects_bad_values():
             profiles.validate_profile(data)
 
 
+def test_home_is_optional_and_roundtrips():
+    data = sample()
+    data["home"] = {"x": 1.5, "y": -2.0, "theta_deg": 45.0}
+    validated = profiles.validate_profile(data)
+    assert validated["home"] == {"x": 1.5, "y": -2.0, "theta_deg": 45.0}
+    assert "home" not in profiles.validate_profile(sample())
+
+
+def test_validation_rejects_bad_home():
+    data = sample()
+    data["home"] = {"x": "bad", "y": 0.0, "theta_deg": 0.0}
+    with pytest.raises(profiles.ProfileError):
+        profiles.validate_profile(data)
+
+
 def test_limits_follow_robot_configuration():
     data = sample()
     data["motion"]["speed"] = 1.5

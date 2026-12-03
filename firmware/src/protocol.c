@@ -19,6 +19,15 @@ static uint16_t line_length;
 static uint8_t line_overflow;
 
 static char tx_buffer[TX_BUFFER_SIZE];
+static uint16_t tx_head;
+static uint16_t tx_tail;
+static uint16_t tx_count;
+
+static volatile uint32_t rx_dropped;
+static volatile uint32_t line_overflow_count;
+static uint32_t last_rx_dropped_reported;
+static uint32_t last_line_overflow_reported;
+static uint32_t last_overflow_send_ms;
 
 static uint32_t last_rx_ms;
 static uint8_t has_rx;
@@ -99,31 +108,43 @@ static int values_are_sane(const float *values, int count)
     return 1;
 }
 
-/* Gửi text qua UART:
- * - Poll cờ TXE rồi ghi DR trực tiếp (không dùng HAL_UART_Transmit_IT).
- *   Cách này tránh kẹt cờ tx_busy khi callback TX complete bị lỡ
- *   (RX đọc DR đồng thời với ISR TX có thể làm HAL state machine treo).
- * - Timeout 10 ms mỗi byte; hết thời gian thì thoát im lặng. */
+#define TX_PUMP_MAX_BYTES 8u
+
+/* Đưa text vào ring TX; không chặn. Nếu không đủ chỗ thì bỏ cả khung. */
 static void send_text(const char *text)
 {
     size_t length = strlen(text);
     size_t i;
-    uint32_t start;
 
-    if (length == 0u || length >= TX_BUFFER_SIZE) {
+    if (length == 0u || length > (size_t)(TX_BUFFER_SIZE - tx_count)) {
         return;
     }
-    memcpy(tx_buffer, text, length);
-
     for (i = 0u; i < length; i++) {
-        start = HAL_GetTick();
-        while (!__HAL_UART_GET_FLAG(&huart2, UART_FLAG_TXE)) {
-            if ((uint32_t)(HAL_GetTick() - start) > UART_TX_BYTE_TIMEOUT_MS) {
-                return;
-            }
-        }
-        huart2.Instance->DR = (uint8_t)tx_buffer[i];
+        tx_buffer[tx_head] = text[i];
+        tx_head = (uint16_t)((tx_head + 1u) % TX_BUFFER_SIZE);
+        tx_count++;
     }
+}
+
+/* Đẩy tối đa TX_PUMP_MAX_BYTES mỗi lần để không chặn vòng điều khiển. */
+void protocol_tx_pump(void)
+{
+    uint8_t sent = 0u;
+
+    while (tx_count > 0u && sent < TX_PUMP_MAX_BYTES) {
+        if (!__HAL_UART_GET_FLAG(&huart2, UART_FLAG_TXE)) {
+            return;
+        }
+        huart2.Instance->DR = (uint8_t)tx_buffer[tx_tail];
+        tx_tail = (uint16_t)((tx_tail + 1u) % TX_BUFFER_SIZE);
+        tx_count--;
+        sent++;
+    }
+}
+
+uint8_t protocol_tx_pending(void)
+{
+    return tx_count > 0u ? 1u : 0u;
 }
 
 /* Xử lý một dòng lệnh từ host:
@@ -242,6 +263,14 @@ void protocol_init(void)
     rx_tail = 0u;
     line_length = 0u;
     line_overflow = 0u;
+    tx_head = 0u;
+    tx_tail = 0u;
+    tx_count = 0u;
+    rx_dropped = 0u;
+    line_overflow_count = 0u;
+    last_rx_dropped_reported = 0u;
+    last_line_overflow_reported = 0u;
+    last_overflow_send_ms = 0u;
     last_rx_ms = HAL_GetTick();
     has_rx = 0u;
     last_fault_code = control_get_fault_code();
@@ -251,13 +280,15 @@ void protocol_init(void)
 
 /* Nhận byte từ UART ISR:
  * - Đưa byte vào ring buffer
- * - Nếu ring buffer đầy: bỏ qua (không blocking) */
+ * - Nếu ring buffer đầy: tăng bộ đếm mất byte (không blocking) */
 void protocol_rx_byte(uint8_t byte)
 {
     uint16_t next = (uint16_t)((rx_head + 1u) % RX_RING_SIZE);
     if (next != rx_tail) {
         rx_ring[rx_head] = byte;
         rx_head = next;
+    } else {
+        rx_dropped++;
     }
 }
 
@@ -294,6 +325,9 @@ void protocol_process(void)
         if (line_length < PROTOCOL_LINE_MAX - 1u) {
             line_buffer[line_length++] = character;
         } else {
+            if (!line_overflow) {
+                line_overflow_count++;
+            }
             line_overflow = 1u;
         }
     }
@@ -314,6 +348,40 @@ uint8_t protocol_is_alive(uint32_t now_ms)
 uint32_t protocol_last_rx_ms(void)
 {
     return last_rx_ms;
+}
+
+uint32_t protocol_rx_overflow_count(void)
+{
+    return rx_dropped;
+}
+
+uint32_t protocol_line_overflow_count(void)
+{
+    return line_overflow_count;
+}
+
+void protocol_process_overflows(void)
+{
+    uint32_t now = HAL_GetTick();
+    uint32_t dropped = rx_dropped;
+    uint32_t lines = line_overflow_count;
+    char event[40];
+    int length;
+
+    if (dropped == last_rx_dropped_reported && lines == last_line_overflow_reported) {
+        return;
+    }
+    if ((uint32_t)(now - last_overflow_send_ms) < FAULT_RESEND_MS) {
+        return;
+    }
+    length = snprintf(event, sizeof(event), "O,%lu,%lu\n",
+                      (unsigned long)dropped, (unsigned long)lines);
+    if (length > 0 && length < (int)sizeof(event)) {
+        send_text(event);
+    }
+    last_rx_dropped_reported = dropped;
+    last_line_overflow_reported = lines;
+    last_overflow_send_ms = now;
 }
 
 static long rpm_x10(float rpm)
@@ -351,36 +419,26 @@ void protocol_process_fault_event(void)
 /* Gửi telemetry về host:
  * - Format: T,<t_ms>,<rpm_act x4>,<rpm_set x4>
  * - RPM nhân 10 để tránh printf float
- * - KHÔNG dùng HAL_UART_Transmit_IT: poll TXE rồi ghi DR để tránh kẹt tx_busy */
+ * - Đưa vào ring TX, main loop đẩy dần bằng protocol_tx_pump() */
 void protocol_send_telemetry(uint32_t now_ms)
 {
     float actual[4];
     float target[4];
+    char text[TX_BUFFER_SIZE];
     int length;
-    size_t i;
-    uint32_t start;
 
     control_get_actual_rpm(actual);
     control_get_target_rpm(target);
 
-    length = snprintf(tx_buffer, TX_BUFFER_SIZE,
+    length = snprintf(text, sizeof(text),
                       "T,%lu,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld\n",
                       (unsigned long)now_ms,
                       rpm_x10(actual[0]), rpm_x10(actual[1]), rpm_x10(actual[2]), rpm_x10(actual[3]),
                       rpm_x10(target[0]), rpm_x10(target[1]), rpm_x10(target[2]), rpm_x10(target[3]));
-    if (length <= 0 || length >= (int)TX_BUFFER_SIZE) {
+    if (length <= 0 || length >= (int)sizeof(text)) {
         return;
     }
-
-    for (i = 0; i < (size_t)length; i++) {
-        start = HAL_GetTick();
-        while (!__HAL_UART_GET_FLAG(&huart2, UART_FLAG_TXE)) {
-            if ((uint32_t)(HAL_GetTick() - start) > UART_TX_BYTE_TIMEOUT_MS) {
-                return;
-            }
-        }
-        huart2.Instance->DR = (uint8_t)tx_buffer[i];
-    }
+    send_text(text);
 }
 
 /* Không còn dùng ngắt TX complete; giữ hàm để tương thích với callback hiện hành. */

@@ -39,7 +39,9 @@ pio run -d firmware -e bluepill_uart -t upload --upload-port COMx
 
 Từ thư mục `firmware`: `pio run -e bluepill_uart -t upload --upload-port COMx`.
 Env `bluepill_uart` dùng `upload_protocol = serial`, `upload_speed = 115200` và
-không khóa `upload_port`; thay `COMx` bằng cổng USB-TTL thực tế. PlatformIO
+không khóa `upload_port`; thay `COMx` bằng cổng USB-TTL thực tế. **115200 chỉ là
+baud của bootloader qua USART1 (PA9/PA10) khi nạp firmware**; telemetry/lệnh
+điều khiển trên USART2 luôn là 230400 8N1 (`UART_BAUDRATE`). PlatformIO
 ststm32 gọi `tool-stm32flash` với cờ tương đương:
 
 ```bash
@@ -49,8 +51,8 @@ stm32flash -g 0x08000000 -b 115200 -w .pio/build/bluepill_uart/firmware.bin COMx
 Chuẩn bị: BOOT0=1, BOOT1/PB2=0, nhấn RESET, sau đó nạp. Xong gạt BOOT0=0 rồi
 reset lại. Env `bluepill_serial` (`upload_port = COM8`) vẫn giữ nguyên để dùng dự phòng.
 
-> **Cảnh báo:** PA9/PA10 dùng chung với RPWM2/RPWM3 của BTS7960. Phải ngắt 12 V
-> động cơ và rút dây RPWM2/RPWM3 khỏi driver trước khi nạp, tránh bánh quay.
+> **Cảnh báo:** PA9/PA10 (USART1 bootloader) dùng chung với LPWM M2 (FR) và RPWM M4 (RR).
+> Phải ngắt 12 V động cơ và rút dây LPWM M2/RPWM M4 khỏi driver trước khi nạp, tránh bánh quay.
 
 Nếu OpenOCD báo `init mode failed` dù driver OK, thử nối ST-Link `RST → R` và nạp
 kiểu connect-under-reset:
@@ -63,13 +65,13 @@ pio run -e bluepill_stlink_reset -t upload
 
 | File | Nhiệm vụ |
 |---|---|
-| `src/main.c` | Clock, GPIO, TIM1/TIM3 PWM, TIM2/TIM4 encoder, EXTI A/B cho M2/M4, USART2, vòng lặp 10 ms |
+| `src/main.c` | Clock, GPIO, TIM1/TIM3 PWM, TIM2/TIM4 encoder, EXTI A/B cho M2/M4, USART2, vòng lặp 10 ms, DRV_EN |
 | `src/encoder.c` | API dùng chung: TIM2/TIM4 cho M1/M3, giải mã mềm x4 bằng EXTI cho M2/M4 |
 | `src/pid.c` | PID anti-windup, derivative-on-measurement, dead-zone feedforward |
-| `src/motor.c` | RPWM (TIM1) + LPWM (TIM3) cho BTS7960 |
+| `src/motor.c` | RPWM/LPWM cho BTS7960: M1/M3 dùng TIM3, M2/M4 dùng TIM1; điều khiển DRV_EN |
 | `src/control.c` | 4 PID, động học nghịch, manual, STOP/fault encoder, timeout |
-| `src/protocol.c` | Parser UART dòng lệnh, telemetry 25 Hz, STOP, FRST và sự kiện F |
-| `include/board.h` | Chân encoder, RPWM/LPWM, UART, LED; PC0 `RESERVED / NOT CONNECTED` |
+| `src/protocol.c` | Parser UART dòng lệnh, telemetry 25 Hz, STOP, FRST, sự kiện F/O và TX ring non-blocking |
+| `include/board.h` | Chân encoder, RPWM/LPWM, DRV_EN PA5, UART, LED; PC0 `RESERVED / NOT CONNECTED` |
 | `include/robot_config.h` | Hình học, CPR, gain mặc định, chu kỳ, timeout |
 
 ## Thông số mặc định
@@ -82,7 +84,7 @@ pio run -e bluepill_stlink_reset -t upload
 #define MAX_WHEEL_RPM 333.0f
 #define PWM_TIM_ARR ((ROBOT_SYSCLK_HZ / PWM_FREQUENCY_HZ) - 1u) /* 3199 @64MHz, 3599 @72MHz */
 #define ROBOT_CONTROL_PERIOD_MS 10u
-#define ROBOT_TELEMETRY_PERIOD_MS 20u
+#define ROBOT_TELEMETRY_PERIOD_MS 40u
 #define ROBOT_UART_TIMEOUT_MS 500u
 #define PID_KP_DEFAULT 0.0035f
 #define PID_KI_DEFAULT 0.015f
@@ -96,7 +98,7 @@ Nếu có lệnh chạy nhưng encoder không có xung hoặc tín hiệu A/B sa
 `ENCODER_NO_FEEDBACK_MS`, firmware chốt dừng và lưu mã/bánh lỗi. `STOP` và RPM 0
 không xóa fault; chỉ lệnh UART `FRST` mới clear khi đang có fault, manual tắt và
 cả 4 setpoint RPM bằng 0. Kết quả là `F,0,0`; lỗi là `FRST,ERR,NOFAULT` hoặc
-`FRST,ERR,UNSAFE`. Firmware cũng phát sự kiện `F,<code>,<mask>` khi latch đổi.
+`FRST,ERR,UNSAFE`. Firmware cũng phát sự kiện `F,<code>,<mask>` khi latch đổi và lặp mỗi 1 giây khi fault còn active.
 
 Các thông số này **phải được hiệu chuẩn** theo robot thật, xem `docs/calibration.md`.
 
@@ -123,8 +125,10 @@ Trong `include/board.h`:
    - tính RPM thực,
    - chạy `control_step()`,
    - phát sự kiện `F,<code>,<mask>` nếu latch fault đổi,
-   - nếu timeout (>500 ms): PWM = 0, reset PID.
-3. Mỗi 40 ms: gửi telemetry.
+   - phát `O,<rx_dropped>,<line_overflow>` nếu bộ đếm tràn đổi (tối đa 1 lần/giây),
+   - nếu timeout (>500 ms): PWM = 0, reset PID,
+   - `protocol_tx_pump()` đẩy tối đa 8 byte TX đang chờ (không block điều khiển).
+3. Mỗi 40 ms: xếp telemetry vào TX ring.
 4. Mỗi 500 ms: nhấp nháy LED PC13.
 
 ## Thêm bánh hoặc đổi chân
@@ -142,8 +146,8 @@ Trong `include/board.h`:
 - Nếu host gửi lệnh `V,...`, cả host và firmware đều tính động học nghịch; phải dùng chung `WHEEL_RADIUS_M`, `WHEELBASE_M`, `TRACK_WIDTH_M`.
 - Nếu host gửi lệnh `R,...`, chỉ host cần đúng hình học; firmware chỉ chạy PID tốc độ.
 - Telemetry gửi RPM ×10 dạng số nguyên, không dùng printf float.
-- **Không có E-STOP vật lý**: PC0 là `RESERVED / NOT CONNECTED`; firmware không cấu hình EXTI0, không đọc chân này và không có boot check/latch dừng.
-- `STOP` (UART/TCP), timeout 500 ms và fault feedback encoder chỉ dừng điều khiển: PWM 4 bánh về 0, PID/setpoint được reset. Không có lệnh nào cắt nguồn động cơ.
-- Fault encoder là latch: lưu `FAULT_ENCODER_FEEDBACK` + mask bánh, không tự clear khi RPM về 0, `STOP`, timeout hay manual. Lệnh `FRST` clear khi `control_fault_reset_is_safe()` đúng; lỗi trả `FRST,ERR,NOFAULT` hoặc `FRST,ERR,UNSAFE` và không đổi trạng thái. Sự kiện `F,<code>,<mask>` chỉ gửi khi latch đổi.
+- **Không có E-STOP vật lý**: PC0 là `RESERVED / NOT CONNECTED`; firmware không cấu hình EXTI0, không đọc chân này. Chốt dừng hiện là latch **phần mềm** (xem dòng tiếp theo), không cắt nguồn.
+- `STOP` (UART/TCP), timeout 500 ms và fault chỉ dừng điều khiển: PWM 4 bánh về 0, PID/setpoint reset và **stop latch bật**; chu kỳ sau chỉ gọi `motor_stop_all()`, không chạy PID. Lệnh `V/R` khác 0 hoặc `M` có duty khác 0 mới mở latch. Không có lệnh nào cắt nguồn động cơ.
+- Fault là latch: `FAULT_ENCODER_FEEDBACK` (code 1) hoặc `FAULT_RUNAWAY` (code 2, RPM ngược dấu duty/target = 0 quá 300 ms) + mask bánh; không tự clear khi RPM về 0, `STOP`, timeout hay manual. `FRST` chỉ clear khi `control_fault_reset_is_safe()` đúng (cả 4 bánh đứng yên); lỗi trả `FRST,ERR,NOFAULT` hoặc `FRST,ERR,UNSAFE` và không đổi trạng thái. Sự kiện `F,<code>,<mask>` gửi khi latch đổi và lặp mỗi 1 giây khi fault còn active (`FAULT_RESEND_MS`).
 - R_EN/L_EN của BTS7960 không do firmware điều khiển. Trạng thái lúc MCU reset/boot phụ thuộc mạch kéo mức phần cứng; phải đo thực tế, không giả định an toàn.
 - Muốn dừng khẩn cấp thực sự phải bổ sung mạch ngắt công suất 12 V động cơ độc lập với firmware.

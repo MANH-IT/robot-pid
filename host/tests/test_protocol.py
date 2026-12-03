@@ -6,6 +6,7 @@ from robot_host.protocol import (
     format_stop,
     format_velocity,
     parse_fault_event,
+    parse_overflow_event,
     parse_reset_response,
     parse_telemetry,
 )
@@ -59,6 +60,11 @@ def test_parse_telemetry_rejects_non_integer():
     assert parse_telemetry("T,1,1.5,0,0,0,0,0,0,0") is None
 
 
+def test_parse_telemetry_rejects_float_overflow():
+    huge = "9" * 400
+    assert parse_telemetry("T,1,%s,0,0,0,0,0,0,0" % huge) is None
+
+
 def test_parse_fault_event_accepts_all_wheel_masks():
     for mask in (1, 2, 4, 8, 15):
         event = parse_fault_event("F,1,%d\n" % mask)
@@ -92,3 +98,18 @@ def test_parse_reset_response_ignores_other_lines():
     assert parse_reset_response("FRST,ERR,UNKNOWN") is None
     assert parse_reset_response("PONG") is None
     assert parse_telemetry("F,1,3") is None
+
+
+def test_parse_overflow_event_accepts_counters():
+    event = parse_overflow_event("O,12,3\n")
+
+    assert event is not None
+    assert event.rx_dropped == 12
+    assert event.line_overflow == 3
+
+
+def test_parse_overflow_event_rejects_bad_lines():
+    assert parse_overflow_event("O,1") is None
+    assert parse_overflow_event("O,x,1") is None
+    assert parse_overflow_event("O,-1,0") is None
+    assert parse_overflow_event("F,1,3") is None

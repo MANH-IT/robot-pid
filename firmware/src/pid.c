@@ -22,6 +22,10 @@ static float clampf(float value, float low, float high)
  * - Đặt i_term, prev_meas, d_filtered về 0 */
 void pid_init(PidController *pid, float kp, float ki, float kd, float deadzone)
 {
+    if (!isfinite(kp)) kp = 0.0f;
+    if (!isfinite(ki)) ki = 0.0f;
+    if (!isfinite(kd)) kd = 0.0f;
+    if (!isfinite(deadzone)) deadzone = 0.0f;
     pid->kp = kp;
     pid->ki = ki;
     pid->kd = kd;
@@ -39,6 +43,9 @@ void pid_init(PidController *pid, float kp, float ki, float kd, float deadzone)
 /* Cập nhật gains PID (không reset integral) */
 void pid_set_gains(PidController *pid, float kp, float ki, float kd)
 {
+    if (!isfinite(kp)) kp = 0.0f;
+    if (!isfinite(ki)) ki = 0.0f;
+    if (!isfinite(kd)) kd = 0.0f;
     pid->kp = clampf(kp, 0.0f, PID_KP_MAX);
     pid->ki = clampf(ki, 0.0f, PID_KI_MAX);
     pid->kd = clampf(kd, 0.0f, PID_KD_MAX);
@@ -47,6 +54,7 @@ void pid_set_gains(PidController *pid, float kp, float ki, float kd)
 /* Cài đặt dead-zone (clamp trong [0, 0.5]) */
 void pid_set_deadzone(PidController *pid, float deadzone)
 {
+    if (!isfinite(deadzone)) deadzone = 0.0f;
     pid->deadzone = clampf(deadzone, 0.0f, 0.5f);
 }
 
@@ -78,7 +86,7 @@ float pid_update(PidController *pid, float setpoint, float measurement, float dt
     float i_candidate;
     float out_candidate;
 
-    if (dt <= 0.0f) {
+    if (!isfinite(dt) || !isfinite(setpoint) || !isfinite(measurement) || dt <= 0.0f) {
         return 0.0f;
     }
 

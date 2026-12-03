@@ -6,8 +6,9 @@
 |---|---|
 | UART | USART2 |
 | Chân STM32 | PA2 = TX, PA3 = RX |
-| Baudrate | 230400 |
+| Baudrate telemetry/lệnh điều khiển | 230400 (`UART_BAUDRATE` trong `firmware/include/robot_config.h:82`, host mặc định `--baud 230400`) |
 | Frame | 8 data, no parity, 1 stop (8N1) |
+| Baud nạp firmware (bootloader USART1) | 115200 — **không phải** baud telemetry, xem `firmware/platformio.ini` |
 | Logic | 3,3 V |
 | Kết thúc dòng | `\n` (firmware bỏ qua `\r`) |
 | Độ dài dòng tối đa | 95 ký tự |
@@ -76,7 +77,7 @@ R,100,100,100,100
 STOP\n
 ```
 
-Đặt setpoint 0, reset PID, PWM về 0 ngay. Các chu kỳ sau PID giữ 0 RPM; driver để bánh quay tự do (coast).
+Đặt setpoint 0, reset PID, PWM về 0 ngay và **chốt dừng**: mọi chu kỳ sau gọi thẳng `motor_stop_all()`, không chạy PID, cho tới khi nhận lệnh `V,...`/`R,...` có ít nhất một giá trị khác 0 hoặc `M,<wheel>,<duty>` có duty khác 0. Lệnh `R,0,0,0,0` / `V,0,0,0` / `M,i,0` **không** mở chốt. Host cũng gửi lại `STOP` liên tục (50 Hz) trong lúc chốt và hiển thị "ĐÃ DỪNG". Driver để bánh quay tự do (coast).
 
 ### 2.4 Xóa fault latch
 
@@ -84,8 +85,8 @@ STOP\n
 FRST\n
 ```
 
-Lệnh này chỉ clear latch `FAULT_ENCODER_FEEDBACK` khi đang có fault **và** an toàn:
-không có bánh nào ở chế độ manual `M,...`, cả 4 setpoint RPM đang bằng 0, không
+Lệnh này chỉ clear latch `FAULT_ENCODER_FEEDBACK` hoặc `FAULT_RUNAWAY` khi đang có fault **và** an toàn:
+không có bánh nào ở chế độ manual `M,...`, cả 4 setpoint RPM đang bằng 0, **cả 4 bánh đã đứng yên** (`|RPM| ≤ 2`, cần cho `FAULT_RUNAWAY`), không
 có bánh nào đang signal-fault, và cả 4 encoder có xung mới trong vòng 2 giây
 (kể cả xung mới sau fault/reset gần nhất).
 
@@ -184,13 +185,13 @@ Nghĩa là RPM thực `[71.6, 71.6, 71.6, 71.6]`, RPM đặt `[-1.0, 2.0, -3.0, 
 
 Gửi RPM ×10 để tránh printf số thực trên MCU, giảm flash và CPU.
 
-Sự kiện fault chỉ được gửi khi trạng thái latch thay đổi:
+Sự kiện fault được gửi khi trạng thái latch thay đổi; khi fault còn active, firmware lặp lại mỗi `FAULT_RESEND_MS` (1 giây):
 
 ```
 F,<code>,<mask>\n
 ```
 
-- `code = 0`: không có fault; `code = 1`: `FAULT_ENCODER_FEEDBACK`.
+- `code = 0`: không có fault; `code = 1`: `FAULT_ENCODER_FEEDBACK`; `code = 2`: `FAULT_RUNAWAY` (RPM ngược dấu duty > 0,3 khi duty > 60 RPM, hoặc target = 0 mà RPM > 50, liên tục 300 ms).
 - `mask`: bit 0..3 tương ứng M1..M4, gửi ở hệ thập phân; ví dụ `5` là M1 + M3.
 - Sau `FRST` thành công, firmware gửi `F,0,0\n`. Firmware/host cũ bỏ qua dòng này.
 
@@ -200,6 +201,19 @@ Ví dụ:
 F,1,9
 F,0,0
 ```
+
+Sự kiện tràn bộ đệm (chỉ gửi khi bộ đếm đổi, tối đa 1 lần/giây):
+
+```
+O,<rx_dropped>,<line_overflow>\n
+```
+
+- `rx_dropped`: tổng số byte bị bỏ vì ring RX đầy.
+- `line_overflow`: tổng số dòng bị bỏ vì dài quá `PROTOCOL_LINE_MAX`.
+- Bộ đếm là **tích lũy từ lúc reset**, không tự về 0. Host lưu giá trị mới nhất
+  trong snapshot `rx_dropped` / `line_overflow`.
+- ESP8266 hiện chỉ chuyển tiếp `T/V/F/PONG`; qua WiFi, dòng `O` bị bỏ. Dùng USB-UART
+  trực tiếp nếu cần nhận sự kiện tràn cho tới khi whitelist ESP được cập nhật.
 
 ## 4. Timeout an toàn
 
@@ -217,9 +231,9 @@ Các dòng lệnh không hợp lệ không được tính là "alive".
 ## 4.1 STOP phần mềm (không phải E-STOP phần cứng)
 
 - Robot hiện **không có nút E-STOP vật lý**; PC0 là `RESERVED / NOT CONNECTED`, firmware không đọc chân này và không dùng EXTI0.
-- Lệnh `STOP` được giữ nguyên: firmware gọi `control_stop()`, đưa duty PWM của cả 4 bánh về 0, reset PID/setpoint và đưa controller về trạng thái an toàn.
-- Timeout 500 ms và fault feedback encoder dùng cùng cơ chế dừng điều khiển này.
-- Không có cờ chốt dừng từ phần cứng: sau `STOP`, một lệnh `V`/`R`/`M` hợp lệ mới cho robot chạy lại. Fault encoder là latch riêng: `STOP` và RPM 0 **không** clear; chỉ lệnh `FRST` hợp lệ mới clear (xem 2.4). `FRST` không tự chạy lại setpoint cũ.
+- Lệnh `STOP` gọi `control_stop()` → `halt_all()`: duty PWM cả 4 bánh = 0, reset PID/setpoint và **chốt dừng firmware** (xem 2.3). Một lệnh `V`/`R` có giá trị khác 0 hoặc `M` có duty khác 0 mới mở chốt.
+- Timeout 500 ms và fault (encoder/runaway) dùng cùng cơ chế dừng điều khiển này.
+- Lỗi là latch riêng: `STOP` và RPM 0 **không** clear; chỉ lệnh `FRST` hợp lệ mới clear (xem 2.4). `FRST` không tự chạy lại setpoint cũ, chốt STOP vẫn giữ tới lệnh chuyển động mới.
 - Telemetry vẫn tiếp tục gửi 25 Hz với RPM thực và setpoint 0.
 - Các cơ chế trên **không cắt nguồn động cơ**. Dừng khẩn cấp thực sự cần mạch ngắt công suất 12 V độc lập với firmware.
 
@@ -238,7 +252,8 @@ Host → V,0.0000,0.0000,0.0000
 
 - Không có CRC/checksum. Trong môi trường nhiễu mạnh nên nâng cấp framing nhị phân có header + length + CRC.
 - Parser dùng `strtof`, chấp nhận khoảng trắng quanh dấu phẩy.
-- Dòng quá dài bị bỏ qua toàn bộ cho đến ký tự xuống dòng tiếp theo.
+- Dòng quá dài bị bỏ qua toàn bộ cho đến ký tự xuống dòng tiếp theo; sự kiện `O` báo số byte/dòng bị bỏ.
+- TX dùng ring buffer non-blocking: `send_text()` chỉ xếp hàng, `protocol_tx_pump()` đẩy tối đa 8 byte mỗi vòng lặp 10 ms. Telemetry/fault không chặn `control_step()`.
 - `PING`, `STOP` và `FRST` được xử lý trước khi parse số; chỉ khớp đúng cả dòng.
 - Nếu cần thêm lệnh, giữ nguyên các lệnh cũ để không phá vỡ host.
 - Khi dùng WiFi, byte có thể đến theo gói TCP không trùng với ranh giới dòng; host và firmware đều phải đệm và tách theo `\n`. Link TCP trong host đã xử lý việc này.

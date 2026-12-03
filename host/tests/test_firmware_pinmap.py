@@ -133,7 +133,11 @@ def test_software_stop_paths_preserved():
 
 
 def test_uart_tx_wait_is_bounded():
-    assert PROTOCOL.count("> UART_TX_BYTE_TIMEOUT_MS") == 2
+    assert "TX_PUMP_MAX_BYTES" in PROTOCOL
+    assert "void protocol_tx_pump(void)" in PROTOCOL
+    assert "__HAL_UART_GET_FLAG(&huart2, UART_FLAG_TXE)" in PROTOCOL
+    assert "HAL_GetTick() - start" not in PROTOCOL
+    assert "protocol_tx_pump();" in MAIN
 
 
 def test_uart_timeout_still_halts_motors():
@@ -141,7 +145,7 @@ def test_uart_timeout_still_halts_motors():
     assert "enabled = protocol_is_alive(now);" in loop
     assert "control_step(dt, enabled);" in loop
     step = _body(CONTROL, "void control_step(float dt, uint8_t enabled)")
-    assert "if (!enabled || feedback_fault)" in step
+    assert "if (!enabled || feedback_fault || stop_latched)" in step
     assert "halt_all();" in step
 
 

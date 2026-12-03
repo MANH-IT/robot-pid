@@ -8,9 +8,12 @@ sẵn có (host tự tính động học nghịch và gửi R,...).
 import csv
 import math
 import os
+import threading
 import time
-from collections import namedtuple
+from collections import deque, namedtuple
 from datetime import datetime
+
+POSITION_SAMPLE_LIMIT = 20000
 
 STATE_IDLE = "IDLE"
 STATE_RUNNING = "RUNNING"
@@ -40,6 +43,13 @@ CSV_HEADER = [
 ]
 
 ReferencePose = namedtuple("ReferencePose", "x y theta vx vy omega")
+
+
+def _finite_values(values):
+    try:
+        return all(math.isfinite(float(value)) for value in values)
+    except (TypeError, ValueError):
+        return False
 
 
 def wrap_angle(angle):
@@ -254,10 +264,15 @@ class PositionController(object):
         self.last_mono = None
         self.hold_since = None
         self.slew = SlewLimiter()
-        self.samples = []
+        self.samples = deque(maxlen=POSITION_SAMPLE_LIMIT)
         self.last_error = (0.0, 0.0, 0.0)
         self.metrics = {}
         self.csv_path = None
+        self.defer_csv = False
+        self._csv_pending = False
+        self._csv_payload = None
+        self._csv_thread = None
+        self._csv_lock = threading.Lock()
         self.run_seq = 0
         self.finished_seq = 0
         self._sum_sq_error = 0.0
@@ -274,7 +289,7 @@ class PositionController(object):
         self.last_mono = self.start_mono
         self.hold_since = None
         self.slew.reset()
-        self.samples = []
+        self.samples = deque(maxlen=POSITION_SAMPLE_LIMIT)
         self.last_error = (0.0, 0.0, 0.0)
         self.metrics = {}
         self.csv_path = None
@@ -283,6 +298,8 @@ class PositionController(object):
         self.run_seq += 1
 
     def begin_goal(self, pose, x, y, theta=0.0, relative=False):
+        if not _finite_values((pose.x, pose.y, pose.theta, x, y, theta)):
+            return False
         x = float(x)
         y = float(y)
         theta = float(theta)
@@ -290,10 +307,15 @@ class PositionController(object):
             x += float(pose.x)
             y += float(pose.y)
             theta += float(pose.theta)
+        if not _finite_values((x, y, theta)):
+            return False
         self._begin("goal", pose)
         self.goal = (x, y, wrap_angle(theta))
+        return True
 
     def begin_line(self, pose, x, y, theta=0.0, relative=False, speed=None):
+        if not _finite_values((pose.x, pose.y, pose.theta, x, y, theta)):
+            return False
         x = float(x)
         y = float(y)
         theta = float(theta)
@@ -301,11 +323,17 @@ class PositionController(object):
             x += float(pose.x)
             y += float(pose.y)
             theta += float(pose.theta)
+        line_speed = self.config.pos_v_max if speed is None else float(speed)
+        if not _finite_values((x, y, theta, line_speed)):
+            return False
         self._begin("line", pose)
         self.goal = (x, y, wrap_angle(theta))
-        self.trajectory = _PathTrajectory(pose, [(x, y, self.goal[2])], speed or self.config.pos_v_max)
+        self.trajectory = _PathTrajectory(pose, [(x, y, self.goal[2])], line_speed)
+        return True
 
     def begin_square(self, pose, size=1.0):
+        if not _finite_values((pose.x, pose.y, pose.theta, size)):
+            return False
         size = float(size)
         self._begin("square", pose)
         x0 = float(pose.x)
@@ -318,23 +346,26 @@ class PositionController(object):
             (x0, y0, theta),
         ]
         self.trajectory = _PathTrajectory(pose, waypoints, self.config.pos_v_max)
+        return True
 
     def begin_circle(self, pose, radius=None, speed=None, follow_heading=True):
         radius = self.config.pos_circle_radius if radius is None else float(radius)
         speed = self.config.pos_circle_speed if speed is None else float(speed)
+        if not _finite_values((pose.x, pose.y, pose.theta, radius, speed)):
+            return False
         self._begin("circle", pose)
         self.trajectory = _CircleTrajectory(pose, radius, speed, follow_heading)
+        return True
 
     def begin_trajectory(self, pose, kind, radius=None, speed=None):
         kind = str(kind).lower()
         if kind == "line":
-            self.begin_line(pose, float(pose.x) + 1.0, float(pose.y), float(pose.theta))
-        elif kind == "square":
-            self.begin_square(pose)
-        elif kind == "circle":
-            self.begin_circle(pose, radius=radius, speed=speed)
-        else:
-            raise ValueError("Quỹ đạo không hỗ trợ: %s" % kind)
+            return self.begin_line(pose, float(pose.x) + 1.0, float(pose.y), float(pose.theta))
+        if kind == "square":
+            return self.begin_square(pose)
+        if kind == "circle":
+            return self.begin_circle(pose, radius=radius, speed=speed)
+        raise ValueError("Quỹ đạo không hỗ trợ: %s" % kind)
 
     def abort(self):
         if not self.active:
@@ -361,9 +392,63 @@ class PositionController(object):
             ),
             "csv_path": "",
         }
-        self.csv_path = self._write_csv()
-        self.metrics["csv_path"] = self.csv_path or ""
+        if self.defer_csv:
+            self.csv_path = None
+            self._csv_pending = True
+            self._csv_payload = (list(self.samples), self.kind, self.run_seq)
+        else:
+            self.csv_path = self._write_csv()
+            self.metrics["csv_path"] = self.csv_path or ""
         self.finished_seq += 1
+
+    def _take_csv_payload(self):
+        if not self._csv_pending:
+            return None
+        self._csv_pending = False
+        payload = self._csv_payload
+        self._csv_payload = None
+        return payload
+
+    def _apply_csv_result(self, path, run_seq):
+        if run_seq != self.run_seq or self.active:
+            return
+        self.csv_path = path
+        if self.metrics:
+            self.metrics["csv_path"] = path or ""
+
+    def flush_csv(self):
+        payload = self._take_csv_payload()
+        if payload is None:
+            return self.csv_path
+        samples, kind, run_seq = payload
+        path = self._write_csv_snapshot(samples, kind)
+        self._apply_csv_result(path, run_seq)
+        return path
+
+    def flush_csv_async(self):
+        payload = self._take_csv_payload()
+        if payload is None:
+            return None
+        samples, kind, run_seq = payload
+        worker = threading.Thread(
+            target=self._flush_csv_worker,
+            args=(samples, kind, run_seq),
+            name="position-csv",
+            daemon=True,
+        )
+        self._csv_thread = worker
+        worker.start()
+        return worker
+
+    def _flush_csv_worker(self, samples, kind, run_seq):
+        path = self._write_csv_snapshot(samples, kind)
+        self._apply_csv_result(path, run_seq)
+
+    def wait_csv(self, timeout=None):
+        worker = self._csv_thread
+        if worker is not None and worker.is_alive():
+            worker.join(timeout)
+        return self.csv_path
 
     def _final_xy_error(self):
         if not self.samples:
@@ -402,8 +487,24 @@ class PositionController(object):
             min(float(self.config.pos_omega_max), float(self.config.max_angular_speed)),
         )
 
+    def _zero_result(self):
+        return {
+            "vx": 0.0,
+            "vy": 0.0,
+            "omega": 0.0,
+            "state": self.state,
+            "finished": False,
+            "sample": None,
+        }
+
     def _sample(self, t_ms, pose, reference, ex_r, ey_r, etheta, vx, vy, omega, rpm_actual, state):
-        actual = list(rpm_actual or [0.0, 0.0, 0.0, 0.0])
+        actual = []
+        for value in rpm_actual or []:
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                value = 0.0
+            actual.append(value if math.isfinite(value) else 0.0)
         while len(actual) < 4:
             actual.append(0.0)
         return {
@@ -429,25 +530,33 @@ class PositionController(object):
 
     def update(self, pose, t_ms, rpm_actual, dt):
         if not self.active:
-            return {
-                "vx": 0.0,
-                "vy": 0.0,
-                "omega": 0.0,
-                "state": self.state,
-                "finished": False,
-                "sample": None,
-            }
+            return self._zero_result()
+
+        try:
+            px = float(pose.x)
+            py = float(pose.y)
+            ptheta = float(pose.theta)
+            stamp = float(t_ms)
+            dt_value = float(dt) if dt is not None else None
+        except (TypeError, ValueError):
+            return self._zero_result()
+        if not all(math.isfinite(value) for value in (px, py, ptheta, stamp)):
+            return self._zero_result()
+        if dt_value is not None and not math.isfinite(dt_value):
+            dt_value = None
+        pose = ReferencePose(px, py, ptheta, 0.0, 0.0, 0.0)
+        t_ms = int(stamp)
 
         now = time.monotonic()
         elapsed = now - self.start_mono
-        step_dt = float(dt) if dt is not None and float(dt) > 0.0 else max(0.0, now - self.last_mono)
+        step_dt = dt_value if dt_value is not None and dt_value > 0.0 else max(0.0, now - self.last_mono)
         self.last_mono = now
 
         reference = self._reference(elapsed)
-        ex = reference.x - float(pose.x)
-        ey = reference.y - float(pose.y)
-        etheta = wrap_angle(reference.theta - float(pose.theta))
-        ex_r, ey_r = rotate_error(ex, ey, float(pose.theta))
+        ex = reference.x - px
+        ey = reference.y - py
+        etheta = wrap_angle(reference.theta - ptheta)
+        ex_r, ey_r = rotate_error(ex, ey, ptheta)
         self.last_error = (ex_r, ey_r, etheta)
         if self.kind == "circle":
             self._sum_sq_error += ex * ex + ey * ey
@@ -527,14 +636,14 @@ class PositionController(object):
             return self.trajectory.reference_points()
         return []
 
-    def _auto_csv_path(self):
+    def _auto_csv_path(self, kind=None):
         directory = self.config.pos_csv_dir or os.getcwd()
         try:
             os.makedirs(directory, exist_ok=True)
         except OSError:
             return None
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        base = os.path.join(directory, "pos_%s_%s.csv" % (self.kind, stamp))
+        base = os.path.join(directory, "pos_%s_%s.csv" % (kind or self.kind, stamp))
         if not os.path.exists(base):
             return base
         for index in range(1, 1000):
@@ -543,21 +652,25 @@ class PositionController(object):
                 return candidate
         return None
 
-    def _write_csv(self, path=None):
-        if not self.samples:
+    def _write_csv_snapshot(self, samples, kind, path=None):
+        if not samples:
             return None
-        target = path or self._auto_csv_path()
+        target = path or self._auto_csv_path(kind)
         if not target:
             return None
         try:
-            with open(target, "w", newline="", encoding="utf-8") as handle:
-                writer = csv.writer(handle)
-                writer.writerow(CSV_HEADER)
-                for sample in self.samples:
-                    writer.writerow([sample[name] for name in CSV_HEADER])
+            with self._csv_lock:
+                with open(target, "w", newline="", encoding="utf-8") as handle:
+                    writer = csv.writer(handle)
+                    writer.writerow(CSV_HEADER)
+                    for sample in samples:
+                        writer.writerow([sample[name] for name in CSV_HEADER])
         except OSError:
             return None
         return target
+
+    def _write_csv(self, path=None):
+        return self._write_csv_snapshot(list(self.samples), self.kind, path)
 
     def export_csv(self, path):
         return self._write_csv(path)
