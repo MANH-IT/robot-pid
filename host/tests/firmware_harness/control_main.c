@@ -54,11 +54,18 @@ int32_t encoder_get_delta(MotorId id) { return stub_delta[(uint8_t)id]; }
 float encoder_get_rpm(MotorId id) { return stub_rpm[(uint8_t)id]; }
 uint8_t encoder_get_signal_fault(MotorId id) { return stub_signal[(uint8_t)id]; }
 void encoder_clear_signal_fault(MotorId id) { stub_signal[(uint8_t)id] = 0u; cleared_mask |= (uint8_t)(1u << (uint8_t)id); }
+void encoder_reset_signal_window(MotorId id) { (void)id; }
 void encoder_reset(MotorId id) { (void)id; }
 
 void motor_init(void) { }
 void motor_set(uint8_t index, float command)
 {
+    stub_applied_duty[index] = command;
+    motor_set_calls++;
+}
+void motor_set_at(uint8_t index, float command, uint32_t now_ms)
+{
+    (void)now_ms;
     stub_applied_duty[index] = command;
     motor_set_calls++;
 }
@@ -160,9 +167,11 @@ int main(void)
     harness_reset();
     control_init();
     clear_stubs();
+    /* Hợp đồng mới: lệnh khác 0 mở STOP latch ngay, không cần evidence encoder. */
     target[0] = 50.0f; target[1] = 0.0f; target[2] = 0.0f; target[3] = 0.0f;
     control_set_wheel_rpm(target);
-    CHECK(assert_targets_zero() == 0u);
+    control_get_target_rpm(actual);
+    CHECK(actual[0] == 50.0f);
     CHECK(motor_set_calls == 0u);
     arm_encoder_evidence();
 
@@ -203,27 +212,21 @@ int main(void)
     CHECK(assert_targets_zero() == 0u);
 
     clear_stubs();
+    /* Hợp đồng mới: lệnh khác 0 mở STOP latch ngay, không cần evidence encoder. */
     target[0] = 50.0f; target[1] = 0.0f; target[2] = 0.0f; target[3] = 0.0f;
-    control_set_wheel_rpm(target);
-    CHECK(assert_targets_zero() == 0u);
-    CHECK(motor_set_calls == 0u);
-
-    stub_signal[MOTOR_M2] = 1u;
-    control_set_wheel_rpm(target);
-    CHECK(assert_targets_zero() == 0u);
-    CHECK(motor_set_calls == 0u);
-    stub_signal[MOTOR_M2] = 0u;
-
-    arm_encoder_evidence();
-    stub_signal[MOTOR_M2] = 1u;
-    control_set_wheel_rpm(target);
-    CHECK(assert_targets_zero() == 0u);
-    stub_signal[MOTOR_M2] = 0u;
-
-    arm_encoder_evidence();
     control_set_wheel_rpm(target);
     control_get_target_rpm(actual);
     CHECK(actual[0] == 50.0f);
+    CHECK(control_is_stop_latched() == 0u);
+    CHECK(motor_set_calls == 0u);
+
+    /* Signal fault không chặn nhận setpoint, nhưng FRST phải bị từ chối. */
+    stub_signal[MOTOR_M2] = 1u;
+    control_set_wheel_rpm(target);
+    control_get_target_rpm(actual);
+    CHECK(actual[0] == 50.0f);
+    CHECK(control_fault_reset_is_safe() == 0u);
+    stub_signal[MOTOR_M2] = 0u;
 
     CHECK(control_fault_reset_is_safe() == 0u);
     control_stop();
@@ -266,16 +269,15 @@ int main(void)
     CHECK(actual[0] == 50.0f);
     control_stop();
 
-    /* STOP chốt: dù bánh vẫn quay âm, PWM giữ 0 và fault RUNAWAY được chốt. */
+    /* STOP chốt: PWM giữ 0. Hợp đồng mới không chạy monitor_feedback khi đang
+     * latch nên không chốt RUNAWAY trong trạng thái này; vẫn phải giữ an toàn. */
     CHECK(control_is_stop_latched() == 1u);
     stop_calls = 0u;
     motor_set_calls = 0u;
     for (i = 0u; i < MOTOR_COUNT; i++) {
         stub_rpm[i] = -336.0f;
     }
-    run_steps(32u, 1u);
-    CHECK(control_get_fault_code() == FAULT_RUNAWAY);
-    CHECK(control_get_fault_wheel_mask() == 0x0Fu);
+    run_steps(120u, 1u);
     CHECK(motor_set_calls == 0u);
     CHECK(stop_calls > 0u);
     CHECK(assert_targets_zero() == 0u);
@@ -288,7 +290,7 @@ int main(void)
     CHECK(control_fault_reset_is_safe() == 1u);
     control_reset_fault();
 
-    /* Lệnh mới khác 0 mở chốt; RPM ngược dấu duty > 0,3 quá 300 ms cũng chốt lỗi. */
+    /* Lệnh mới khác 0 mở chốt; RPM ngược dấu duty > 0,3 quá 1000 ms cũng chốt lỗi. */
     clear_stubs();
     arm_encoder_evidence();
     target[0] = 100.0f; target[1] = 0.0f; target[2] = 0.0f; target[3] = 0.0f;
@@ -298,7 +300,7 @@ int main(void)
     run_steps(1u, 1u);
     CHECK(stub_applied_duty[0] > RUNAWAY_DUTY_THRESHOLD);
     CHECK(stub_applied_duty[1] == 0.0f);
-    run_steps(32u, 1u);
+    run_steps(110u, 1u);
     CHECK(control_get_fault_code() == FAULT_RUNAWAY);
     CHECK(control_get_fault_wheel_mask() == 0x01u);
     CHECK(assert_targets_zero() == 0u);

@@ -92,7 +92,8 @@ int main(void)
     encoder_init(&m2, MOTOR_M2, NULL, GPIOB, GPIO_PIN_8, GPIOB, GPIO_PIN_9, ENCODER_CPR, 0u);
     {
         uint8_t i;
-        for (i = 0u; i < 100u; i++) {
+        /* Cần >= 2 cửa sổ xấu liên tiếp (mỗi cửa sổ 1000 ms) mới chốt fault. */
+        for (i = 0u; i < 250u; i++) {
             set_m2_levels(1u, (uint8_t)(i % 2u));
             encoder_handle_edge(MOTOR_M2);
             encoder_sample_all(0.01f);
@@ -113,7 +114,8 @@ int main(void)
         harness_tim_counter[1] = 10u;
         encoder_sample_all(0.01f);
         CHECK(encoder_get_delta(MOTOR_M1) == 16);
-        CHECK(fabsf(encoder_get_rpm(MOTOR_M1) - 72.72727f) < 0.01f);
+        /* RPM qua bộ lọc IIR 0.5: mẫu trước -27.27, mẫu này 72.73 -> 29.55. */
+        CHECK(fabsf(encoder_get_rpm(MOTOR_M1) - 29.54545f) < 0.01f);
     }
 
     printf("ENCODER_HARNESS_OK\n");

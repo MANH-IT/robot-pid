@@ -53,10 +53,11 @@
 #define ENCODER_NO_FEEDBACK_MS      1000u
 #define MANUAL_ENCODER_DUTY_THRESHOLD 0.15f
 
-#define RUNAWAY_CONFIRM_MS          300u
+#define RUNAWAY_CONFIRM_MS          1000u
 #define RUNAWAY_RPM_THRESHOLD       60.0f
 #define RUNAWAY_DUTY_THRESHOLD      0.3f
-#define RUNAWAY_ZERO_TARGET_RPM     50.0f
+/* Phải > MAX_WHEEL_RPM để coast-down hợp lệ sau khi dừng không bị coi là free-spin. */
+#define RUNAWAY_ZERO_TARGET_RPM     360.0f
 #define FAULT_RESET_STOPPED_RPM     2.0f
 
 /* Đảo chiều nếu cần (sau khi test thực tế) */

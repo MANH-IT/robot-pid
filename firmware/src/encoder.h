@@ -8,8 +8,8 @@
 
 /* ============================================================
  * ENCODER.H – API THỐNG NHẤT CHO 4 ENCODER JGB37-520
- * - M1/M3: TIM2/TIM4 encoder mode (x4).
- * - M2/M4: EXTI trên CẢ HAI kênh A/B + giải mã quadrature (x4).
+ * - M1: TIM2 encoder mode (PA0/PA1), M4: TIM4 encoder mode (PB6/PB7) (x4).
+ * - M2/M3: EXTI trên CẢ HAI kênh A/B + giải mã quadrature (PB8/PB9, PB10/PB11) (x4).
  * - encoder_sample_all() được gọi một lần mỗi chu kỳ PID.
  * ============================================================ */
 
@@ -35,7 +35,9 @@ typedef struct {
     volatile float rpm;
     uint8_t seen_levels;        /* bit0 A=0, bit1 A=1, bit2 B=0, bit3 B=1 */
     volatile uint8_t transition_seen; /* có cạnh hợp lệ trong cửa sổ hiện tại */
-    uint8_t signal_fault;       /* có xung nhưng không đủ 4 mức A/B */
+    uint8_t bad_sample_seen;    /* có delta phi vật lý/nhiễu trong cửa sổ */
+    uint8_t signal_fault;       /* có xung nhưng không đủ 4 mức A/B hoặc nhiễu */
+    uint8_t bad_windows;        /* số cửa sổ lỗi liên tiếp */
     uint32_t signal_window_ms;
 } Encoder;
 
@@ -50,6 +52,7 @@ int32_t encoder_get_delta(MotorId id);
 float encoder_get_rpm(MotorId id);
 uint8_t encoder_get_signal_fault(MotorId id);
 void encoder_clear_signal_fault(MotorId id);
+void encoder_reset_signal_window(MotorId id);
 void encoder_reset(MotorId id);
 
 #endif /* ENCODER_H */

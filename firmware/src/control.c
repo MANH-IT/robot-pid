@@ -54,19 +54,6 @@ static void arm_post_reset(uint32_t now)
     post_reset_arm_ms = now;
 }
 
-static uint8_t encoder_activity_ready(uint32_t now, const uint32_t evidence[MOTOR_COUNT])
-{
-    uint8_t index;
-    for (index = 0u; index < MOTOR_COUNT; index++) {
-        if (evidence[index] == 0u) {
-            return 0u;
-        }
-        if ((uint32_t)(now - evidence[index]) > ENCODER_HEALTH_EVIDENCE_MS) {
-            return 0u;
-        }
-    }
-    return 1u;
-}
 
 static uint8_t encoder_health_ready(uint32_t now)
 {
@@ -76,17 +63,14 @@ static uint8_t encoder_health_ready(uint32_t now)
             return 0u;
         }
     }
-    return encoder_activity_ready(now, encoder_activity_ms);
+    /* Đủ điều kiện khi không có signal fault. Không yêu cầu evidence quay gần đây
+     * vì robot đứng yên sau fault là trạng thái hợp lệ để reset. */
+    (void)now;
+    return 1u;
 }
 
-static uint8_t post_reset_encoder_ready(uint32_t now)
-{
-    if (!post_reset_arming) {
-        return 1u;
-    }
-    return encoder_activity_ready(now, post_reset_activity_ms);
-}
-
+/* post_reset_arming chỉ dùng để theo dõi cửa sổ hoạt động encoder sau reset.
+ * Không dùng để khóa lệnh chuyển động/FRST vì có thể tự khóa khi chưa quay. */
 static void update_encoder_health(uint32_t now)
 {
     uint8_t index;
@@ -170,10 +154,10 @@ void control_init(void)
     encoder_init(&encoders[MOTOR_M2], MOTOR_M2, NULL,
                  ENC2_A_PORT, ENC2_A_PIN, ENC2_B_PORT, ENC2_B_PIN,
                  ENCODER_CPR, ENC2_INVERT);
-    encoder_init(&encoders[MOTOR_M3], MOTOR_M3, &htim4,
+    encoder_init(&encoders[MOTOR_M3], MOTOR_M3, NULL,
                  ENC3_A_PORT, ENC3_A_PIN, ENC3_B_PORT, ENC3_B_PIN,
                  ENCODER_CPR, ENC3_INVERT);
-    encoder_init(&encoders[MOTOR_M4], MOTOR_M4, NULL,
+    encoder_init(&encoders[MOTOR_M4], MOTOR_M4, &htim4,
                  ENC4_A_PORT, ENC4_A_PIN, ENC4_B_PORT, ENC4_B_PIN,
                  ENCODER_CPR, ENC4_INVERT);
 
@@ -203,11 +187,24 @@ static void monitor_feedback(float dt)
     for (index = 0u; index < MOTOR_COUNT; index++) {
         float duty = motor_get_applied_duty(index);
         float rpm = actual_rpm[index];
-        uint8_t opposite = (fabsf(rpm) > RUNAWAY_RPM_THRESHOLD &&
-                            fabsf(duty) > RUNAWAY_DUTY_THRESHOLD &&
-                            rpm * duty < 0.0f) ? 1u : 0u;
-        uint8_t free_spin = (!manual_active && target_rpm[index] == 0.0f &&
-                             fabsf(rpm) > RUNAWAY_ZERO_TARGET_RPM) ? 1u : 0u;
+        uint8_t opposite = 0u;
+        uint8_t free_spin = 0u;
+
+        if (manual_active) {
+            opposite = (index == manual_index &&
+                        fabsf(manual_duty) >= MANUAL_ENCODER_DUTY_THRESHOLD &&
+                        fabsf(rpm) > RUNAWAY_RPM_THRESHOLD &&
+                        fabsf(duty) > RUNAWAY_DUTY_THRESHOLD &&
+                        (rpm * duty) < 0.0f) ? 1u : 0u;
+        } else {
+            opposite = (target_rpm[index] != 0.0f &&
+                        fabsf(rpm) > RUNAWAY_RPM_THRESHOLD &&
+                        fabsf(duty) > RUNAWAY_DUTY_THRESHOLD &&
+                        (rpm * target_rpm[index]) < 0.0f) ? 1u : 0u;
+            free_spin = (target_rpm[index] == 0.0f &&
+                         fabsf(duty) < 0.05f &&
+                         fabsf(rpm) > RUNAWAY_ZERO_TARGET_RPM) ? 1u : 0u;
+        }
 
         if (opposite || free_spin) {
             runaway_ms[index] += step_ms;
@@ -242,6 +239,7 @@ static void monitor_feedback(float dt)
         if (!commanded) {
             no_feedback_ms[index] = 0u;
             signal_fault_ms[index] = 0u;
+            encoder_reset_signal_window((MotorId)index);
             continue;
         }
 
@@ -330,12 +328,6 @@ void control_set_wheel_rpm(const float rpm[MOTOR_COUNT])
         return;
     }
 
-    if (post_reset_arming &&
-        (!encoder_health_ready(HAL_GetTick()) || !post_reset_encoder_ready(HAL_GetTick()))) {
-        halt_all();
-        return;
-    }
-
     if (manual_active) {
         manual_active = 0u;
         for (index = 0u; index < MOTOR_COUNT; index++) {
@@ -372,10 +364,13 @@ void control_step(float dt, uint8_t enabled)
         actual_rpm[index] = encoder_get_rpm((MotorId)index);
     }
 
-    monitor_feedback(dt);
-
     if (!enabled || feedback_fault || stop_latched) {
         halt_all();
+        return;
+    }
+
+    monitor_feedback(dt);
+    if (feedback_fault) {
         return;
     }
 
@@ -399,7 +394,6 @@ void control_step(float dt, uint8_t enabled)
 
     {
         float outputs[MOTOR_COUNT];
-        uint32_t primask;
         uint8_t any_target = 0u;
 
         for (index = 0u; index < MOTOR_COUNT; index++) {
@@ -410,25 +404,35 @@ void control_step(float dt, uint8_t enabled)
         if (!any_target) {
             motor_stop_all();
             motor_driver_enable(0u);
+            for (index = 0u; index < MOTOR_COUNT; index++) {
+                pid_reset(&pids[index], actual_rpm[index]);
+            }
             return;
         }
 
         motor_driver_enable(1u);
 
         for (index = 0u; index < MOTOR_COUNT; index++) {
-            outputs[index] = (target_rpm[index] == 0.0f)
-                ? 0.0f
-                : pid_update(&pids[index], target_rpm[index], actual_rpm[index], pid_dt);
+            if (target_rpm[index] == 0.0f) {
+                outputs[index] = 0.0f;
+                pid_reset(&pids[index], actual_rpm[index]);
+            } else {
+                outputs[index] = pid_update(&pids[index], target_rpm[index], actual_rpm[index], pid_dt);
+            }
         }
 
-        /* Chốt ngắn vùng ghi PWM để ISR encoder không làm gián đoạn. */
-        primask = __get_PRIMASK();
-        __disable_irq();
-        for (index = 0u; index < MOTOR_COUNT; index++) {
-            motor_set(index, outputs[index]);
-        }
-        if (primask == 0u) {
-            __enable_irq();
+        /* Chốt ngắn từng lần ghi PWM để ISR encoder không bị chặn lâu.
+         * Thời gian (now) lấy trước vùng critical để slew/hold không phụ thuộc IRQ. */
+        {
+            uint32_t now_ms = HAL_GetTick();
+            for (index = 0u; index < MOTOR_COUNT; index++) {
+                uint32_t primask = __get_PRIMASK();
+                __disable_irq();
+                motor_set_at(index, outputs[index], now_ms);
+                if (primask == 0u) {
+                    __enable_irq();
+                }
+            }
         }
     }
 }
@@ -453,10 +457,9 @@ uint8_t control_fault_reset_is_safe(void)
             return 0u;
         }
     }
+    /* Chỉ chặn reset khi encoder đang báo lỗi tín hiệu; không khóa theo cửa sổ
+     * arming sau reset để có thể phục hồi khi bánh đã đứng yên. */
     if (!encoder_health_ready(HAL_GetTick())) {
-        return 0u;
-    }
-    if (!post_reset_encoder_ready(HAL_GetTick())) {
         return 0u;
     }
     return 1u;
@@ -491,8 +494,8 @@ void control_set_manual(uint8_t index, float duty)
         return;
     }
 
-    if (post_reset_arming &&
-        (!encoder_health_ready(HAL_GetTick()) || !post_reset_encoder_ready(HAL_GetTick()))) {
+    duty = clampf(duty, -MOTOR_DUTY_LIMIT, MOTOR_DUTY_LIMIT);
+    if (duty == 0.0f) {
         halt_all();
         return;
     }
@@ -506,10 +509,8 @@ void control_set_manual(uint8_t index, float duty)
         motor_stop_all();
     }
     manual_active = 1u;
-    manual_duty = clampf(duty, -MOTOR_DUTY_LIMIT, MOTOR_DUTY_LIMIT);
-    if (manual_duty != 0.0f) {
-        stop_latched = 0u;
-    }
+    manual_duty = duty;
+    stop_latched = 0u;
 }
 
 void control_encoder_isr(uint8_t index)

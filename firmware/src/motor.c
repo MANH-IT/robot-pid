@@ -98,11 +98,11 @@ void motor_init(void)
 
 /* command > 0: RPWM = duty, LPWM = 0 (tiến)
  * command < 0: RPWM = 0, LPWM = |duty| (lùi)
- * command = 0: coast. Đổi chiều luôn đi qua duty = 0 và ramp có kiểm soát. */
-void motor_set(uint8_t index, float command)
+ * command = 0: coast. Đổi chiều luôn đi qua duty = 0 và ramp có kiểm soát.
+ * now_ms được truyền vào để không phụ thuộc HAL_GetTick() trong vùng critical. */
+void motor_set_at(uint8_t index, float command, uint32_t now_ms)
 {
     MotorState *state;
-    uint32_t now;
     uint32_t dt_ms;
     float max_step;
     float diff;
@@ -117,10 +117,9 @@ void motor_set(uint8_t index, float command)
     command = clampf(command, -MOTOR_DUTY_LIMIT, MOTOR_DUTY_LIMIT);
 
     state = &motor_state[index];
-    now = HAL_GetTick();
 
     if (state->reversing) {
-        if ((int32_t)(now - state->hold_until_ms) < 0) {
+        if ((int32_t)(now_ms - state->hold_until_ms) < 0) {
             state->target = command;
             return;
         }
@@ -132,15 +131,15 @@ void motor_set(uint8_t index, float command)
     if (state->applied != 0.0f && command * state->applied < 0.0f) {
         state->target = command;
         state->reversing = 1u;
-        state->hold_until_ms = now + MOTOR_REVERSE_HOLD_MS;
+        state->hold_until_ms = now_ms + MOTOR_REVERSE_HOLD_MS;
         state->applied = 0.0f;
         write_duty(index, 0.0f);
         return;
     }
 
     state->target = command;
-    dt_ms = (uint32_t)(now - state->last_ms);
-    state->last_ms = now;
+    dt_ms = (uint32_t)(now_ms - state->last_ms);
+    state->last_ms = now_ms;
     if (dt_ms == 0u) {
         dt_ms = 1u;
     }
@@ -156,6 +155,11 @@ void motor_set(uint8_t index, float command)
     }
 
     write_duty(index, state->applied);
+}
+
+void motor_set(uint8_t index, float command)
+{
+    motor_set_at(index, command, HAL_GetTick());
 }
 
 float motor_get_applied_duty(uint8_t index)

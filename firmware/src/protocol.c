@@ -170,16 +170,16 @@ static uint8_t handle_line(char *line)
     if (strncmp(line, "FRST", 4) == 0 && line[4] == '\0') {
         if (control_get_fault_code() == FAULT_NONE) {
             send_text("FRST,ERR,NOFAULT\n");
-            return 0u;
+            return 1u;
         }
         if (!control_fault_reset_is_safe()) {
             send_text("FRST,ERR,UNSAFE\n");
-            return 0u;
+            return 1u;
         }
         control_reset_fault();
         mark_alive();
         protocol_process_fault_event();
-        return 0u;
+        return 1u;
     }
 
     if (strncmp(line, "PING", 4) == 0 && line[4] == '\0') {

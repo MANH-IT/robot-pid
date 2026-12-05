@@ -12,6 +12,7 @@
 void motor_init(void);
 void motor_driver_enable(uint8_t enabled);
 void motor_set(uint8_t index, float command);
+void motor_set_at(uint8_t index, float command, uint32_t now_ms);
 float motor_get_applied_duty(uint8_t index);
 void motor_stop_all(void);
 void motor_brake_all(void);
