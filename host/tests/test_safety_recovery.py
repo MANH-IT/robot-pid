@@ -9,7 +9,6 @@ from robot_host.kinematics import inverse_kinematics
 from robot_host.link import RobotLink
 from robot_host.protocol import Telemetry, format_rpm
 from robot_host.sim_link import SimulatedLink
-from robot_host.tcp_link import TcpLink
 
 
 class _Event(object):
@@ -156,24 +155,6 @@ def test_stop_during_latch_keeps_latch_and_sends_stop():
 
     link.stop()
     assert _peek_commits(link, 3) == [("stop", "STOP\n")] * 3
-    assert link.snapshot()["safety_state"] == "WAITING_FOR_OPERATOR"
-
-
-def test_tcp_reconnect_and_fresh_telemetry_do_not_clear_latch():
-    link = _make_link(TcpLink)
-    link.operator_set_velocity(0.4, 0.0, 0.0)
-
-    assert link.reconnect() is True
-    assert link.snapshot()["safety_state"] == "STALE_LATCHED"
-
-    assert link._publish_socket(_FakeSocket(), link._generation()) is True
-    assert link.snapshot()["connected"] is True
-    assert link.snapshot()["safety_state"] == "STALE_LATCHED"
-
-    generation = link._current_control_generation()
-    link._update_telemetry_for_generation(_telemetry(2), generation)
-
-    assert _peek_commits(link, 5) == [("stop", "STOP\n")] * 5
     assert link.snapshot()["safety_state"] == "WAITING_FOR_OPERATOR"
 
 

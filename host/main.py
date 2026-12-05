@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
 """Entry point cho chương trình host:
 - parse_args: parse command line arguments
-- main: khởi động link (serial/tcp/sim) và GUI hoặc monitor"""
+- main: khởi động link (serial/sim) và GUI hoặc monitor"""
 import argparse
 import math
 import time
 
 from robot_host.config import RobotConfig
-from robot_host.discovery import discover
 from robot_host.gui import RobotGUI
 from robot_host.serial_link import SerialLink
 from robot_host.sign_check import describe as describe_sign_check
 from robot_host.sign_check import summarize as summarize_sign_check
 from robot_host.sim_link import SimulatedLink
-from robot_host.tcp_link import TcpLink
 
 
 def positive_float(value):
@@ -27,26 +25,9 @@ def positive_float(value):
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Điều khiển robot Mecanum qua USB-UART hoặc WiFi")
+    parser = argparse.ArgumentParser(description="Điều khiển robot Mecanum qua USB-UART")
     parser.add_argument("--port", default="/dev/ttyUSB0", help="cổng serial (mặc định /dev/ttyUSB0)")
     parser.add_argument("--baud", type=int, default=230400)
-    parser.add_argument(
-        "--tcp",
-        nargs="?",
-        const="172.20.10.10:8080",
-        metavar="HOST[:PORT]",
-        help="kết nối TCP tới ESP8266 cầu nối UART-WiFi (mặc định 172.20.10.10:8080)",
-    )
-    parser.add_argument(
-        "--discover",
-        action="store_true",
-        help="dò ESP8266 qua UDP broadcast thay vì dùng IP cố định",
-    )
-    parser.add_argument(
-        "--tcp-token",
-        default=None,
-        help="token AUTH cho ESP8266 (mặc định lấy env ROBOT_CONTROL_TOKEN)",
-    )
     parser.add_argument("--sim", action="store_true", help="chạy mô phỏng, không cần phần cứng")
     parser.add_argument(
         "--theme",
@@ -122,6 +103,7 @@ def apply_position_args(config, args):
         value = getattr(args, name, None)
         if value is not None:
             setattr(config, name, value)
+    config._validate()
 
 
 def format_position_metrics(metrics):
@@ -242,43 +224,9 @@ def run_sign_check(link, wheel, duration=1.5, duty=0.15):
     return 0 if result["matches"] else 1
 
 
-def parse_tcp_endpoint(value):
-    host = value
-    port = 8080
-    if ":" in value:
-        host, raw_port = value.rsplit(":", 1)
-        try:
-            port = int(raw_port)
-        except (TypeError, ValueError):
-            raise SystemExit("Cổng TCP không hợp lệ: %r" % raw_port)
-        if port < 1 or port > 65535:
-            raise SystemExit("Cổng TCP phải nằm trong [1, 65535]: %d" % port)
-    if not host:
-        raise SystemExit("Địa chỉ host TCP không được để trống")
-    return host, port
-
-
 def main():
     args = parse_args()
-    tcp_host = "172.20.10.10"
-    tcp_port = 8080
-    transport = "serial"
-
-    if args.tcp:
-        tcp_host, tcp_port = parse_tcp_endpoint(args.tcp)
-        transport = "tcp"
-    if args.discover or tcp_host.lower() == "discover":
-        endpoint = discover()
-        if endpoint is None:
-            raise SystemExit(
-                "Không tìm thấy ESP8266. Kiểm tra laptop đã nối đúng hotspot "
-                "và ESP đã cấp nguồn (hoặc dùng --tcp IP:PORT)."
-            )
-        tcp_host, tcp_port = endpoint
-        transport = "tcp"
-        print("Tìm thấy ESP8266 tại %s:%d" % (tcp_host, tcp_port))
-    if args.sim:
-        transport = "sim"
+    transport = "sim" if args.sim else "serial"
 
     config = RobotConfig(
         wheel_radius_m=args.wheel_radius,
@@ -290,9 +238,6 @@ def main():
         serial_port=args.port,
         baudrate=args.baud,
         transport=transport,
-        tcp_host=tcp_host,
-        tcp_port=tcp_port,
-        tcp_token=args.tcp_token,
     )
     apply_position_args(config, args)
     if args.pos_suite or args.pos_goal is not None or args.pos_shape is not None:
@@ -303,8 +248,6 @@ def main():
     if args.sim:
         config.telemetry_timeout_s = max(config.telemetry_timeout_s, 2.0)
         link = SimulatedLink(config)
-    elif transport == "tcp":
-        link = TcpLink(config)
     else:
         link = SerialLink(config)
 

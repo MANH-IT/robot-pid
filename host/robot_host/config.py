@@ -1,7 +1,6 @@
 """Cấu hình dùng chung cho host. Giữ đồng bộ với firmware/include/robot_config.h."""
 
 import math
-import os
 
 
 class RobotConfig(object):
@@ -16,7 +15,6 @@ class RobotConfig(object):
     - scale_to_limit: co lại nếu vượt max_rpm
     - command_rate_hz: tần số gửi lệnh (50 Hz)
     - telemetry_timeout_s: timeout telemetry (0.5 s)
-    - tcp_token: token AUTH gửi cho ESP8266 (mặc định lấy env ROBOT_CONTROL_TOKEN)
     - max_linear_speed: tốc độ tiến tối đa (m/s)
     - max_angular_speed: tốc độ xoay tối đa (rad/s)
     - pos_*: tham số vòng vị trí trên host (xem docs/architecture.md)"""
@@ -33,9 +31,6 @@ class RobotConfig(object):
         serial_port="/dev/ttyUSB0",
         baudrate=230400,
         transport="serial",
-        tcp_host="172.20.10.10",
-        tcp_port=8080,
-        tcp_token=None,
         command_rate_hz=50.0,
         telemetry_timeout_s=0.5,
         max_linear_speed=1.2,
@@ -68,10 +63,6 @@ class RobotConfig(object):
         self.serial_port = str(serial_port)
         self.baudrate = int(baudrate)
         self.transport = str(transport)
-        self.tcp_host = str(tcp_host)
-        self.tcp_port = int(tcp_port)
-        token = os.environ.get("ROBOT_CONTROL_TOKEN", "") if tcp_token is None else tcp_token
-        self.tcp_token = "" if token is None else str(token)
         self.command_rate_hz = float(command_rate_hz)
         self.telemetry_timeout_s = float(telemetry_timeout_s)
         self.max_linear_speed = float(max_linear_speed)
@@ -111,6 +102,8 @@ class RobotConfig(object):
                 raise ValueError("%s phải là số dương hữu hạn" % name)
         if self.counts_per_rev <= 0:
             raise ValueError("counts_per_rev phải là số nguyên dương")
+        if self.transport not in ("serial", "sim"):
+            raise ValueError("transport phải là 'serial' hoặc 'sim'")
         finite = (
             "pos_kpx",
             "pos_kpy",
@@ -129,8 +122,41 @@ class RobotConfig(object):
             "pos_circle_speed",
         )
         for name in finite:
-            if not math.isfinite(float(getattr(self, name))):
+            value = float(getattr(self, name))
+            if not math.isfinite(value):
                 raise ValueError("%s phải là số hữu hạn" % name)
+
+        positive_pos = (
+            "pos_kpx",
+            "pos_kpy",
+            "pos_kp_theta",
+            "pos_v_max",
+            "pos_omega_max",
+            "pos_a_max",
+            "pos_alpha_max",
+            "pos_eps",
+            "pos_eps_theta_deg",
+            "pos_timeout",
+            "pos_circle_radius",
+            "pos_circle_speed",
+        )
+        for name in positive_pos:
+            if float(getattr(self, name)) <= 0.0:
+                raise ValueError("%s phải là số dương" % name)
+
+        non_negative_pos = (
+            "pos_v_min",
+            "pos_omega_min",
+            "pos_hold_time",
+        )
+        for name in non_negative_pos:
+            if float(getattr(self, name)) < 0.0:
+                raise ValueError("%s không được âm" % name)
+
+        if float(self.pos_v_min) > float(self.pos_v_max):
+            raise ValueError("pos_v_min phải <= pos_v_max")
+        if float(self.pos_omega_min) > float(self.pos_omega_max):
+            raise ValueError("pos_omega_min phải <= pos_omega_max")
 
     @property
     def yaw_arm_m(self):
@@ -150,16 +176,12 @@ class RobotConfig(object):
 
     @property
     def connection_label(self):
-        if self.transport == "tcp":
-            return "%s:%d" % (self.tcp_host, self.tcp_port)
         if self.transport == "sim":
             return "Mô phỏng"
         return self.serial_port
 
     @property
     def connection_detail(self):
-        if self.transport == "tcp":
-            return "WiFi TCP"
         if self.transport == "sim":
             return "Simulated"
         return "%d baud" % self.baudrate
@@ -167,7 +189,6 @@ class RobotConfig(object):
     @property
     def transport_label(self):
         return {
-            "tcp": "WIFI",
             "sim": "MÔ PHỎNG",
         }.get(self.transport, "SERIAL")
 
@@ -184,9 +205,6 @@ class RobotConfig(object):
             serial_port=self.serial_port,
             baudrate=self.baudrate,
             transport=self.transport,
-            tcp_host=self.tcp_host,
-            tcp_port=self.tcp_port,
-            tcp_token=self.tcp_token,
             command_rate_hz=self.command_rate_hz,
             telemetry_timeout_s=self.telemetry_timeout_s,
             max_linear_speed=self.max_linear_speed,
@@ -211,14 +229,11 @@ class RobotConfig(object):
 
     def __repr__(self):
         return (
-            "<%s transport=%r serial_port=%r tcp_host=%r tcp_port=%r "
-            "wheel_radius_m=%r wheelbase_m=%r track_width_m=%r>"
+            "<%s transport=%r serial_port=%r wheel_radius_m=%r wheelbase_m=%r track_width_m=%r>"
             % (
                 self.__class__.__name__,
                 self.transport,
                 self.serial_port,
-                self.tcp_host,
-                self.tcp_port,
                 self.wheel_radius_m,
                 self.wheelbase_m,
                 self.track_width_m,

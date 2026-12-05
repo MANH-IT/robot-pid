@@ -11,7 +11,6 @@ from robot_host.link import RobotLink
 from robot_host.protocol import Telemetry, format_manual, format_rpm
 from robot_host.serial_link import SerialLink
 from robot_host.sim_link import SimulatedLink
-from robot_host.tcp_link import TcpLink
 
 
 class _Var(object):
@@ -204,27 +203,6 @@ def test_manual_motion_cannot_bypass_epoch_contract():
     assert link._peek_command() == ("periodic", format_manual(3, 0.5))
 
 
-def test_tcp_reconnect_and_publish_do_not_revalidate_old_epoch():
-    config = RobotConfig(transport="tcp", tcp_host="1.2.3.4", tcp_port=8080)
-    link = TcpLink(config)
-    link._update_telemetry(_telemetry())
-    epoch = link.operator_epoch()
-
-    assert link.reconnect() is True
-    sock = _FakeSocket()
-    assert link._publish_socket(sock, link._generation()) is True
-    link._update_telemetry(_telemetry(2))
-
-    def callback():
-        link.set_velocity(0.4, 0.0, 0.0, epoch=epoch)
-
-    _run_delayed(callback)
-    assert _peek_commits(link, 3) == [("stop", "STOP\n")] * 3
-
-    assert link.operator_set_velocity(0.2, 0.0, 0.0) is True
-    assert link._peek_command()[0] == "periodic"
-
-
 def test_serial_link_holds_epoch_contract():
     link = SerialLink(RobotConfig())
     link._update_telemetry(_telemetry())
@@ -257,27 +235,6 @@ def test_simulated_link_holds_epoch_contract():
 
     assert link.operator_set_rpm(90.0, 0.0, 0.0, 0.0) is True
     assert link._target_rpms() == [90.0, 0.0, 0.0, 0.0]
-
-
-def test_writer_never_creates_operator_action_or_resumes():
-    link = TcpLink(RobotConfig(transport="tcp", tcp_host="1.2.3.4", tcp_port=8080))
-    link._update_telemetry(_telemetry())
-    link.set_pid(1, 0.1, 0.2, 0.3)
-    _latch_and_recover(link)
-
-    sock = _FakeSocket()
-    assert link._publish_socket(sock, link._generation()) is True
-
-    for _ in range(3):
-        link._send_command_once()
-
-    assert sock.sent == [
-        b"STOP\n",
-        b"P,1,0.100000,0.200000,0.300000\n",
-        b"STOP\n",
-    ]
-    assert all(not line.startswith((b"R,", b"M,")) for line in sock.sent)
-    assert link.snapshot()["safety_state"] == "WAITING_FOR_OPERATOR"
 
 
 def test_gui_synchronous_input_uses_operator_api():

@@ -8,18 +8,7 @@ from robot_host.config import RobotConfig
 from robot_host.kinematics import inverse_kinematics
 
 
-def test_parse_tcp_endpoint_defaults_to_port_8080():
-    assert main.parse_tcp_endpoint("192.168.1.5") == ("192.168.1.5", 8080)
-    assert main.parse_tcp_endpoint("192.168.1.5:9000") == ("192.168.1.5", 9000)
-
-
-@pytest.mark.parametrize("value", ["host:", "host:abc", "host:0", "host:70000", ":8080"])
-def test_parse_tcp_endpoint_rejects_invalid_port(value):
-    with pytest.raises(SystemExit):
-        main.parse_tcp_endpoint(value)
-
-
-@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf"])
+@pytest.mark.parametrize("value", ["0", "-1", "inf", "-inf", "nan"])
 def test_positive_float_rejects_non_positive_or_non_finite(value):
     with pytest.raises(SystemExit):
         main.positive_float(value)

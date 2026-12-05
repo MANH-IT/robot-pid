@@ -7,9 +7,9 @@ pio run
 pio run -t upload
 ```
 
-USART2 (PA2/PA3) nối tới ESP8266/USB-UART, **không** qua USB của Blue Pill — nên
-không dùng `pio device monitor` để xem telemetry; dùng `python3 host/main.py --tcp ...`
-hoặc `--port` tới USB-UART đang nối PA2/PA3.
+USART2 (PA2/PA3) nối tới USB-UART, **không** qua USB của Blue Pill — nên
+không dùng `pio device monitor` để xem telemetry; dùng `python3 host/main.py --port ...`
+tới USB-UART đang nối PA2/PA3.
 
 Nếu chưa có PlatformIO:
 

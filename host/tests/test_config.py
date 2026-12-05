@@ -5,21 +5,15 @@ import pytest
 from robot_host.config import RobotConfig
 
 
-def test_copy_preserves_tcp_token():
-    config = RobotConfig(transport="tcp", tcp_token="copy-check-token")
+def test_copy_preserves_serial_fields():
+    config = RobotConfig(transport="serial", serial_port="/dev/ttyUSB1", baudrate=115200)
 
     copied = config.copy()
 
     assert copied is not config
-    assert copied.tcp_token == config.tcp_token
-
-
-def test_config_repr_does_not_expose_tcp_token():
-    token = "repr-check-token"
-    config = RobotConfig(transport="tcp", tcp_token=token)
-
-    assert token not in repr(config)
-    assert token not in repr(config.copy())
+    assert copied.transport == "serial"
+    assert copied.serial_port == "/dev/ttyUSB1"
+    assert copied.baudrate == 115200
 
 
 @pytest.mark.parametrize(
@@ -36,6 +30,7 @@ def test_config_repr_does_not_expose_tcp_token():
         {"counts_per_rev": 0},
         {"pos_kpx": math.nan},
         {"pos_timeout": math.inf},
+        {"transport": "tcp"},
     ],
 )
 def test_config_rejects_invalid_numbers(kwargs):

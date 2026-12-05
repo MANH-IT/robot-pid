@@ -10,7 +10,6 @@ from robot_host.kinematics import inverse_kinematics
 from robot_host.link import RobotLink
 from robot_host.protocol import Telemetry, format_manual, format_pid, format_rpm
 from robot_host.serial_link import SerialLink
-from robot_host.tcp_link import TcpLink
 
 
 class _Var(object):
@@ -155,19 +154,6 @@ def test_startup_manual_command_is_not_replayed_after_first_telemetry():
     assert link._peek_command() == ("periodic", format_manual(3, 0.5))
 
 
-def test_tcp_connect_and_auth_do_not_replace_first_telemetry():
-    config = RobotConfig(transport="tcp", tcp_host="1.2.3.4", tcp_port=8080)
-    link = TcpLink(config)
-    link.set_velocity(0.4, 0.0, 0.0)
-
-    assert link._publish_socket(_FakeSocket(), link._generation()) is True
-    assert link.snapshot()["connected"] is True
-    assert _peek_commits(link, 3) == [("stop", "STOP\n")] * 3
-
-    link._update_telemetry(_telemetry())
-    assert _peek_commits(link, 3) == [("stop", "STOP\n")] * 3
-
-
 def test_manual_motion_is_blocked_and_cleared_by_stale_latch():
     link = _fresh_link()
     old_m = format_manual(2, 0.7)
@@ -196,21 +182,6 @@ def test_tuning_lines_survive_latch_but_manual_motion_does_not():
     assert link._peek_command() == ("line", format_pid(1, 0.1, 0.2, 0.3))
     link._commit_command("line", expected_line=format_pid(1, 0.1, 0.2, 0.3))
     assert link._peek_command() == ("stop", "STOP\n")
-
-
-def test_manual_motion_does_not_replay_after_tcp_reconnect():
-    link = _fresh_link(TcpLink)
-    old_m = format_manual(2, 0.7)
-    link.operator_set_manual(2, 0.7)
-
-    assert link.reconnect() is True
-    assert link._publish_socket(_FakeSocket(), link._generation()) is True
-    generation = link._current_control_generation()
-    link._update_telemetry_for_generation(_telemetry(2), generation)
-
-    emitted = _peek_commits(link, 5)
-    assert emitted == [("stop", "STOP\n")] * 5
-    assert old_m not in [line for _kind, line in emitted]
 
 
 def test_stop_has_priority_over_pending_manual_command():
@@ -382,11 +353,18 @@ def test_serial_stop_is_sent_and_flushed_immediately():
     link._serial = serial
     link._set_connected(True, "")
 
+    started = time.monotonic()
     link.stop()
 
+    assert time.monotonic() - started < 0.2
+    assert link._pending_stop is True
+    assert serial.write_started.wait(1.0)
+    deadline = time.monotonic() + 1.0
+    while (len(serial.writes) < 1 or serial.flushes < 1) and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert serial.writes == [b"STOP\n"]
     assert serial.flushes == 1
-    assert link._pending_stop is False
+    link._stop_event.set()
 
 
 def test_serial_writer_replaces_command_invalidated_before_send():

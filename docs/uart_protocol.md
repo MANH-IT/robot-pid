@@ -15,12 +15,9 @@
 | Chu kỳ lệnh host | 50 Hz |
 | Chu kỳ telemetry | 40 ms (25 Hz) |
 
-Nối chéo TX/RX, nối chung GND. Không nối 5 V của Blue Pill với ESP8266 hoặc USB-UART.
+Nối chéo TX/RX, nối chung GND. Không nối 5 V của Blue Pill với USB-UART.
 
-Host có thể kết nối theo hai cách:
-
-- **USB-UART có dây:** `/dev/ttyUSB0` hoặc `COMx`, dùng trực tiếp giao thức dưới đây.
-- **WiFi qua ESP8266:** NodeMCU V3 yêu cầu `AUTH,<token>` rồi chuyển tiếp lệnh theo whitelist TCP → UART; chiều UART → TCP chỉ nhận `T/V/F/PONG`. Laptop mở TCP tới ESP, gửi AUTH rồi gửi đúng các dòng lệnh. Xem [esp8266.md](esp8266.md).
+Host kết nối trực tiếp qua **USB-UART có dây** (`/dev/ttyUSB0` hoặc `COMx`), dùng trực tiếp giao thức dưới đây. Không còn bridge WiFi/TCP hay `AUTH`/token.
 
 ## 2. Host → STM32
 

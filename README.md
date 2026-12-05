@@ -2,8 +2,8 @@
 
 Robot di động 4 bánh Mecanum điều khiển phân tầng:
 
-- **Cấp thấp – STM32F103C8T6 (Blue Pill):** đọc 4 encoder Hall (TIM2/TIM4 cho M1/M3; EXTI trên cả kênh A và B cho M2/M4, đều giải mã x4), chạy 4 bộ PID vòng kín chu kỳ 10 ms, xuất 4 cặp RPWM/LPWM 20 kHz (8 kênh) cho driver BTS7960, dừng điều khiển qua lệnh `STOP` và tự dừng sau 500 ms mất lệnh, giao tiếp UART2 230400 bps. Robot hiện **không có nút E-STOP vật lý**. Clock mặc định HSI 64 MHz; có thể build 72 MHz qua `-DROBOT_SYSCLK_HZ=72000000u` (xem `firmware/README.md`).
-- **Cấp cao – Laptop/PC:** tính động học nghịch Mecanum, gửi lệnh vận tốc hoặc RPM, nhận telemetry 25 Hz, vẽ đồ thị và tính odometry. Kết nối robot qua USB-UART hoặc WiFi qua ESP8266 (yêu cầu token AUTH; telemetry `T/V/F/PONG`).
+- **Cấp thấp – STM32F103C8T6 (Blue Pill):** đọc 4 encoder Hall (TIM2/TIM4 cho M1/M4; EXTI trên cả kênh A và B cho M2/M3, đều giải mã x4), chạy 4 bộ PID vòng kín chu kỳ 10 ms, xuất 4 cặp RPWM/LPWM 20 kHz (8 kênh) cho driver BTS7960, dừng điều khiển qua lệnh `STOP` và tự dừng sau 500 ms mất lệnh, giao tiếp UART2 230400 bps. Robot hiện **không có nút E-STOP vật lý**. Clock mặc định HSI 64 MHz; có thể build 72 MHz qua `-DROBOT_SYSCLK_HZ=72000000u` (xem `firmware/README.md`).
+- **Cấp cao – Laptop/PC:** tính động học nghịch Mecanum, gửi lệnh vận tốc hoặc RPM, nhận telemetry 25 Hz, vẽ đồ thị và tính odometry. Kết nối robot qua USB-UART có dây.
 
 ## Cấu trúc repo
 
@@ -16,15 +16,11 @@ Robot di động 4 bánh Mecanum điều khiển phân tầng:
 │   │   └── stm32f1xx_hal_conf.h
 │   ├── src/
 │   │   ├── main.c            # clock, GPIO, TIM PWM/encoder, UART, vòng lặp 10 ms
-│   │   ├── encoder.c/.h      # TIM2/TIM4 phần cứng + giải mã mềm cho encoder 2 & 4
+│   │   ├── encoder.c/.h      # TIM2/TIM4 phần cứng + giải mã mềm cho encoder 2 & 3
 │   │   ├── motor.c/.h        # RPWM + LPWM cho BTS7960
 │   │   ├── pid.c/.h          # PID anti-windup, derivative-on-measurement
 │   │   ├── control.c/.h      # 4 PID + động học nghịch + manual + STOP/fault + timeout
 │   │   └── protocol.c/.h     # UART line protocol, telemetry, STOP/FRST/F
-│   └── platformio.ini
-├── esp8266/                  # NodeMCU V3, AUTH + whitelist TCP ↔ UART
-│   ├── src/main.cpp           # UART0 sau Serial.swap() (GPIO13/GPIO15)
-│   ├── src/secrets.example.h  # mẫu SSID/mật khẩu; secrets.h được gitignore
 │   └── platformio.ini
 ├── host/                     # Python 3 cho Laptop/PC
 │   ├── main.py               # GUI Tkinter hoặc chế độ monitor
@@ -36,8 +32,6 @@ Robot di động 4 bánh Mecanum điều khiển phân tầng:
 │   │   ├── protocol.py
 │   │   ├── link.py
 │   │   ├── serial_link.py
-│   │   ├── tcp_link.py       # WiFi TCP tới ESP8266
-│   │   ├── discovery.py      # dò ESP qua UDP broadcast (port 8266)
 │   │   ├── pulse.py          # tạo xung bậc thang/vuông cho tab XUNG
 │   │   ├── sim_link.py
 │   │   └── gui.py
@@ -49,26 +43,23 @@ Robot di động 4 bánh Mecanum điều khiển phân tầng:
 │   ├── uart_protocol.md
 │   ├── pinout.md
 │   ├── calibration.md
-│   ├── esp8266.md            # cầu nối WiFi UART
 │   └── bom.md                # danh mục linh kiện
 └── Makefile
 ```
 
 ## Chạy nhanh
 
-Giao diện Tk Desktop (`host/main.py`) là giao diện điều khiển chính. Host cũng có CLI telemetry qua `main.py --monitor` và công cụ kiểm tra TCP thụ động `host/tools/tcp_telemetry_probe.py`; probe chỉ gửi `AUTH` và không phát lệnh điều khiển. GUI không phải chế độ chỉ đọc. Trên Windows:
+Giao diện Tk Desktop (`host/main.py`) là giao diện điều khiển chính. Host cũng có CLI telemetry qua `main.py --monitor`. GUI không phải chế độ chỉ đọc. Trên Windows:
 
 ```cmd
 cd /d D:\Robot-PID\host
-set ROBOT_CONTROL_TOKEN=<token-của-bạn>
-python main.py --tcp 172.20.10.10:8080
+python main.py --port COM9
 ```
 
-Mô phỏng và tự tìm ESP8266:
+Chạy mô phỏng không cần phần cứng:
 
 ```cmd
 python main.py --sim
-python main.py --discover
 ```
 
 ### 1. Host mô phỏng (không cần phần cứng)
@@ -118,9 +109,8 @@ square + circle + về HOME). Cờ
 `--pos-v-min`, `--pos-omega-min`, `--pos-a-max`, `--pos-alpha-max`, `--pos-eps`,
 `--pos-eps-theta-deg`, `--pos-hold-time`, `--pos-timeout`, `--pos-circle-radius`,
 `--pos-circle-speed`, `--pos-csv-dir` ghi đè cấu hình; không sửa firmware.
-Card **KẾT NỐI** có ô IP/port, nút **Dò ESP** (UDP broadcast) và **Kết nối lại** ngay
-trong app. Tab **NHẬT KÝ** lọc theo mức (Info/Cảnh báo/Lỗi), tự cuộn, copy và xuất
-toàn bộ telemetry ra CSV.
+Card **KẾT NỐI** chọn cổng serial và nút **Kết nối lại** ngay trong app. Tab **NHẬT KÝ**
+lọc theo mức (Info/Cảnh báo/Lỗi), tự cuộn, copy và xuất toàn bộ telemetry ra CSV.
 
 ### 2. Host với robot thật
 
@@ -132,17 +122,7 @@ source .venv/bin/activate
 python3 main.py --port /dev/ttyUSB0
 ```
 
-Qua WiFi (ESP8266 cầu nối dòng `T/V/F/PONG`, yêu cầu token AUTH):
-
-```bash
-export ROBOT_CONTROL_TOKEN="<token-của-bạn>"
-python3 main.py --discover                # tự dò ESP qua UDP broadcast (khuyến nghị)
-python3 main.py --tcp 172.20.10.10:8080   # hoặc dùng IP cố định do hotspot cấp
-```
-
-Token phải khớp giá trị `ROBOT_CONTROL_TOKEN` lúc build ESP; không lưu token vào repo. Xem [docs/esp8266.md](docs/esp8266.md).
-
-Linux cần quyền cổng serial nếu dùng USB-UART:
+Linux cần quyền cổng serial khi dùng USB-UART:
 
 ```bash
 sudo usermod -aG dialout $USER
@@ -152,7 +132,6 @@ Nếu robot đi ngang ngược chiều, thêm `--invert-vy`; nếu xoay ngược
 (host tự tính động học nghịch và gửi RPM nên các cờ này có hiệu lực ngay, không cần nạp lại firmware).
 Sau khi đo hình học thật, truyền `--wheelbase`, `--track`, `--wheel-radius` (mét).
 Nếu một bánh quay ngược chiều tiến (đấu dây motor/encoder), xem mục "Đảo chiều bánh" trong [firmware/README.md](firmware/README.md).
-Cấu hình ESP8266: [docs/esp8266.md](docs/esp8266.md).
 
 ### 3. Nạp firmware
 
@@ -180,7 +159,7 @@ pio run -e bluepill_f103c8 -t upload
 
 Nếu đã nối ST-Link `RST → R`, dùng env `bluepill_stlink_reset` (connect-under-reset). Env `bluepill_serial` giữ cổng `COM8` cố định và `upload_protocol = serial`.
 
-Telemetry của STM32 đi qua USART2 (PA2/PA3) tới ESP8266/USB-UART, không qua USB của Blue Pill.
+Telemetry của STM32 đi qua USART2 (PA2/PA3) tới USB-UART, không qua USB của Blue Pill.
 
 ### 4. Kiểm thử
 
@@ -188,18 +167,6 @@ Telemetry của STM32 đi qua USART2 (PA2/PA3) tới ESP8266/USB-UART, không qu
 cd host
 python3 -m pytest -q
 ```
-
-### 5. Kết nối WiFi qua ESP8266
-
-NodeMCU V3 (ESP8266) giữ nguyên framing dòng `\n` giữa TCP và UART2. Chiều STM32 → host chỉ chuyển tiếp telemetry/sự kiện (`T/V/F/PONG`); chiều host → STM32 cần `AUTH,<token>` rồi mới chuyển tiếp lệnh điều khiển theo whitelist. Firmware có sẵn tại `esp8266/src/main.cpp` (PlatformIO, `env:nodemcuv2`).
-
-- ESP chạy **STA**, tự kết nối hotspot WiFi cấu hình trong `esp8266/src/secrets.h` (xem `secrets.example.h`); TCP server cổng `8080`.
-- IP do hotspot cấp DHCP (ví dụ `172.20.10.10`) và **có thể đổi sau mỗi lần ESP khởi động lại**. Dùng `python3 main.py --discover` để tự dò (ESP trả lời UDP cổng 8266), hoặc `python3 main.py --tcp <IP_ESP>:8080`; ESP cũng quảng bá mDNS `robot.local`.
-- Khi mất kết nối TCP, host tự xóa vận tốc đích và gửi `STOP` trước khi phát lại lệnh sau khi nối lại.
-- Sau khi kết nối TCP, ESP gửi log khởi động (IP, WiFi) trước telemetry; USB không còn log sau `Serial.swap()`.
-- Nếu dùng USB-UART có dây, giữ `--port /dev/ttyUSB0`.
-- Nạp: `ROBOT_CONTROL_TOKEN="<token-của-bạn>" pio run -d esp8266 -t upload`.
-- Hướng dẫn nạp và cấu hình ESP: [docs/esp8266.md](docs/esp8266.md).
 
 ## Giao thức UART tóm tắt
 
@@ -235,13 +202,13 @@ Chi tiết: [docs/uart_protocol.md](docs/uart_protocol.md).
 | Khối | Linh kiện |
 |---|---|
 | Động cơ | 4 × JGB37-520 12 V, 333 RPM, hộp giảm tốc 1:30 |
-| Encoder | Hall 2 kênh A/B: 11 PPR × hộp giảm tốc 1:30 × giải mã x4 = **1320 CPR** cho cả 4 bánh. M1/M3 dùng TIM2/TIM4; M2/M4 dùng EXTI trên cả A và B (PB10/PB11, PB8/PB9) — xem [docs/architecture.md](docs/architecture.md) |
+| Encoder | Hall 2 kênh A/B: 11 PPR × hộp giảm tốc 1:30 × giải mã x4 = **1320 CPR** cho cả 4 bánh. M1/M4 dùng TIM2/TIM4; M2/M3 dùng EXTI trên cả A và B (PB8/PB9, PB10/PB11) — xem [docs/architecture.md](docs/architecture.md) |
 | Bánh | Mecanum đường kính 80 mm, R = 0.04 m |
 | Driver | 4 × **BTS7960** (IBT-2); firmware xuất **RPWM + LPWM** trực tiếp — tương thích, xem [docs/pinout.md](docs/pinout.md) |
 | MCU | STM32F103C8T6 Blue Pill |
-| Giao tiếp | NodeMCU V3 ESP8266 (AUTH + whitelist TCP ↔ UART, telemetry `T/V/F/PONG`), hoặc USB-UART có dây |
+| Giao tiếp | USB-UART có dây (CP2102/CH340, 3,3 V) |
 | Host | Laptop/PC chạy Python 3 (Windows/Linux/macOS) |
-| Nguồn | Pin Li-ion 5S 18 V danh định (21 V đầy) → buck 12 V (động cơ), buck 5 V (logic), buck 3,3 V (ESP8266) |
+| Nguồn | Pin Li-ion 5S 18 V danh định (21 V đầy) → buck 12 V (động cơ), buck 5 V (logic) |
 
 Danh mục linh kiện đầy đủ (số lượng, trạng thái mua): [docs/bom.md](docs/bom.md).
 Sơ đồ chân và cảnh báo mức điện áp: [docs/pinout.md](docs/pinout.md).
@@ -261,10 +228,10 @@ Quy trình chi tiết: [docs/calibration.md](docs/calibration.md).
 ## An toàn
 
 - Encoder Hall thường dùng 5 V. **Không nối trực tiếp vào STM32 3,3 V** nếu chưa kiểm tra; dùng level shifter hoặc cầu chia áp.
-- Nối chung GND giữa pin, buck, STM32, driver, ESP8266 và USB-UART.
-- ESP8266 (NodeMCU V3) dùng logic 3,3 V, cấp qua VIN 5 V hoặc buck 3,3 V đủ dòng (đỉnh ~500 mA); không lấy từ chân 3V3 của Blue Pill.
+- Nối chung GND giữa pin, buck, STM32, driver và USB-UART.
+- USB-UART dùng mức logic 3,3 V; không nối 5 V TTL vào PA2/PA3.
 - Robot hiện **chưa có nút E-STOP vật lý**. PC0 chỉ để dự phòng, đánh dấu `RESERVED / NOT CONNECTED`; firmware không đọc chân này, không cấu hình EXTI0 và không chốt dừng lúc boot.
-- `STOP` qua UART/TCP, timeout 500 ms và fault feedback encoder chỉ là **cơ chế dừng điều khiển**: đặt duty PWM 4 bánh về 0 và đưa controller về trạng thái an toàn. Chúng **không cắt nguồn động cơ**.
+- `STOP` qua UART, timeout 500 ms và fault feedback encoder chỉ là **cơ chế dừng điều khiển**: đặt duty PWM 4 bánh về 0 và đưa controller về trạng thái an toàn. Chúng **không cắt nguồn động cơ**.
 - Để có dừng khẩn cấp thực sự, cần bổ sung mạch ngắt công suất động cơ độc lập với firmware (cầu chì + công tắc/contact cắt VM 12 V trước driver).
 - Khi hiệu chuẩn PID, kê bánh khỏi mặt bàn hoặc đặt robot trong khu vực an toàn.
 
