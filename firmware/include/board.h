@@ -6,7 +6,8 @@
 /* ============================================================
  * BOARD.H – PINMAP DUY NHẤT CHO ROBOT MECANUM 4 BÁNH
  * M1 = FL, M2 = FR, M3 = RL, M4 = RR.
- * - Encoder: M1/M3 dùng TIM2/TIM4 (x4); M2/M4 dùng EXTI A+B (x4).
+ * - Encoder: M1 dùng TIM2 (PA0/PA1), M4 dùng TIM4 (PB6/PB7) (x4).
+ *   M2/M3 dùng EXTI A+B (PB8/PB9, PB10/PB11) (x4).
  * - Motor: M1/M3 dùng TIM3, M2/M4 dùng TIM1 (RPWM/LPWM), 20 kHz (BTS7960).
  * - UART: USART2 PA2/PA3, 230400 8N1.
  * - PC0: RESERVED / NOT CONNECTED (không có nút E-STOP vật lý trên robot).
@@ -30,7 +31,7 @@ typedef enum {
 #define ENCODER_INVERT_MASK 0x0u
 
 /* ------------------------------------------------------------
- * 2. ENCODER – TIM2/TIM4 (M1/M3) + EXTI A/B (M2/M4)
+ * 2. ENCODER – M1: TIM2 (PA0/PA1), M4: TIM4 (PB6/PB7), M2/M3: EXTI
  * ------------------------------------------------------------ */
 
 /* --- Encoder M1 (FL) – TIM2_CH1/CH2 --- */
@@ -40,25 +41,25 @@ typedef enum {
 #define ENC1_B_PIN          GPIO_PIN_1
 #define ENC1_INVERT         (((ENCODER_INVERT_MASK) >> 0u) & 1u)
 
-/* --- Encoder M2 (FR) – PB10 EXTI10 (A) + PB11 EXTI11 (B) --- */
+/* --- Encoder M2 (FR) – PB8 EXTI8 (A) + PB9 EXTI9 (B) --- */
 #define ENC2_A_PORT         GPIOB
-#define ENC2_A_PIN          GPIO_PIN_10
+#define ENC2_A_PIN          GPIO_PIN_8
 #define ENC2_B_PORT         GPIOB
-#define ENC2_B_PIN          GPIO_PIN_11
+#define ENC2_B_PIN          GPIO_PIN_9
 #define ENC2_INVERT         (((ENCODER_INVERT_MASK) >> 1u) & 1u)
 
-/* --- Encoder M3 (RL) – TIM4_CH1/CH2 --- */
+/* --- Encoder M3 (RL) – PB10 EXTI10 (A) + PB11 EXTI11 (B) --- */
 #define ENC3_A_PORT         GPIOB
-#define ENC3_A_PIN          GPIO_PIN_6
+#define ENC3_A_PIN          GPIO_PIN_10
 #define ENC3_B_PORT         GPIOB
-#define ENC3_B_PIN          GPIO_PIN_7
+#define ENC3_B_PIN          GPIO_PIN_11
 #define ENC3_INVERT         (((ENCODER_INVERT_MASK) >> 2u) & 1u)
 
-/* --- Encoder M4 (RR) – PB8 EXTI8 (A) + PB9 EXTI9 (B) --- */
+/* --- Encoder M4 (RR) – TIM4_CH1/CH2 --- */
 #define ENC4_A_PORT         GPIOB
-#define ENC4_A_PIN          GPIO_PIN_8
+#define ENC4_A_PIN          GPIO_PIN_6
 #define ENC4_B_PORT         GPIOB
-#define ENC4_B_PIN          GPIO_PIN_9
+#define ENC4_B_PIN          GPIO_PIN_7
 #define ENC4_INVERT         (((ENCODER_INVERT_MASK) >> 3u) & 1u)
 
 /* ------------------------------------------------------------

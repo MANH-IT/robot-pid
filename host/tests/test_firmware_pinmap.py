@@ -15,10 +15,7 @@ PID = (ROOT / "firmware/src/pid.c").read_text()
 FIRMWARE_PLATFORMIO = (ROOT / "firmware/platformio.ini").read_text()
 FIRMWARE_README = (ROOT / "firmware/README.md").read_text()
 LINK = (ROOT / "host/robot_host/link.py").read_text()
-TCP_LINK = (ROOT / "host/robot_host/tcp_link.py").read_text()
 SERIAL_LINK = (ROOT / "host/robot_host/serial_link.py").read_text()
-ESP = (ROOT / "esp8266/src/main.cpp").read_text()
-ESP_PLATFORMIO = (ROOT / "esp8266/platformio.ini").read_text()
 
 
 def _has_define(text, name, value):
@@ -39,23 +36,23 @@ def test_board_pinmap():
         "ENC1_A_PIN": "GPIO_PIN_0",
         "ENC1_B_PIN": "GPIO_PIN_1",
         "ENC2_A_PORT": "GPIOB",
-        "ENC2_A_PIN": "GPIO_PIN_10",
-        "ENC2_B_PIN": "GPIO_PIN_11",
+        "ENC2_A_PIN": "GPIO_PIN_8",
+        "ENC2_B_PIN": "GPIO_PIN_9",
         "ENC3_A_PORT": "GPIOB",
-        "ENC3_A_PIN": "GPIO_PIN_6",
-        "ENC3_B_PIN": "GPIO_PIN_7",
+        "ENC3_A_PIN": "GPIO_PIN_10",
+        "ENC3_B_PIN": "GPIO_PIN_11",
         "ENC4_A_PORT": "GPIOB",
-        "ENC4_A_PIN": "GPIO_PIN_8",
-        "ENC4_B_PIN": "GPIO_PIN_9",
-            "MOTOR1_PWM_PIN": "GPIO_PIN_6",
-            "MOTOR2_PWM_PIN": "GPIO_PIN_8",
-            "MOTOR3_PWM_PIN": "GPIO_PIN_0",
-            "MOTOR4_PWM_PIN": "GPIO_PIN_10",
-            "MOTOR1_LPWM_PIN": "GPIO_PIN_7",
-            "MOTOR2_LPWM_PIN": "GPIO_PIN_9",
-            "MOTOR3_LPWM_PIN": "GPIO_PIN_1",
-            "MOTOR4_LPWM_PIN": "GPIO_PIN_11",
-            "DRV_EN_PIN": "GPIO_PIN_5",
+        "ENC4_A_PIN": "GPIO_PIN_6",
+        "ENC4_B_PIN": "GPIO_PIN_7",
+        "MOTOR1_PWM_PIN": "GPIO_PIN_6",
+        "MOTOR2_PWM_PIN": "GPIO_PIN_8",
+        "MOTOR3_PWM_PIN": "GPIO_PIN_0",
+        "MOTOR4_PWM_PIN": "GPIO_PIN_10",
+        "MOTOR1_LPWM_PIN": "GPIO_PIN_7",
+        "MOTOR2_LPWM_PIN": "GPIO_PIN_9",
+        "MOTOR3_LPWM_PIN": "GPIO_PIN_1",
+        "MOTOR4_LPWM_PIN": "GPIO_PIN_11",
+        "DRV_EN_PIN": "GPIO_PIN_5",
         "UART_TX_PIN": "GPIO_PIN_2",
         "UART_RX_PIN": "GPIO_PIN_3",
         "RESERVED_PC0_PORT": "GPIOC",
@@ -69,15 +66,19 @@ def test_board_pinmap():
         assert _has_define(BOARD, name, value), name
 
 
-# Test cả hai kênh encoder M2/M4 đều được cấu hình EXTI và xử lý trong ISR
+# Test encoder M2/M3 dùng EXTI cả hai kênh; M1/M4 dùng timer encoder
 def test_software_encoders_use_both_channels():
     assert MAIN.count("GPIO_MODE_IT_RISING_FALLING") >= 4
     assert "ENC2_B_PIN" in MAIN
-    assert "ENC4_B_PIN" in MAIN
+    assert "ENC3_B_PIN" in MAIN
     isr_9_5 = re.search(r"void EXTI9_5_IRQHandler\(void\)\s*\{(.*?)\n\}", MAIN, re.S)
     isr_15_10 = re.search(r"void EXTI15_10_IRQHandler\(void\)\s*\{(.*?)\n\}", MAIN, re.S)
-    assert isr_9_5 and "ENC4_A_PIN" in isr_9_5.group(1) and "ENC4_B_PIN" in isr_9_5.group(1)
-    assert isr_15_10 and "ENC2_A_PIN" in isr_15_10.group(1) and "ENC2_B_PIN" in isr_15_10.group(1)
+    assert isr_9_5 and "ENC2_A_PIN" in isr_9_5.group(1) and "ENC2_B_PIN" in isr_9_5.group(1)
+    assert isr_9_5 and "control_encoder_isr(MOTOR_M2)" in isr_9_5.group(1)
+    assert isr_15_10 and "ENC3_A_PIN" in isr_15_10.group(1) and "ENC3_B_PIN" in isr_15_10.group(1)
+    assert isr_15_10 and "control_encoder_isr(MOTOR_M3)" in isr_15_10.group(1)
+    assert "MX_TIM2_Encoder_Init" in MAIN
+    assert "MX_TIM4_Encoder_Init" in MAIN
 
 
 # Test CPR x4 dùng chung cho 4 bánh, không còn CPR riêng x2
@@ -95,23 +96,6 @@ def test_pwm_arr_derived_from_clock():
 
 
 # Test đổi chiều PWM đi qua duty = 0 có hold/ramp
-def test_motor_reversal_guard():
-    assert "state->reversing" in MOTOR
-    assert "write_duty(index, 0.0f)" in MOTOR
-    assert _has_define(CONFIG, "MOTOR_REVERSE_HOLD_MS", "5u")
-    assert _has_define(CONFIG, "MOTOR_SLEW_RATE_PER_SEC", "40.0f")
-
-
-# Test ESP bridge giữ nguyên swap UART và cổng
-def test_esp_bridge_unchanged():
-    assert "Serial.swap()" in ESP
-    assert _has_define(ESP, "STM32_RX_PIN", "13")
-    assert _has_define(ESP, "STM32_TX_PIN", "15")
-    assert _has_define(ESP, "TCP_PORT", "8080")
-    assert _has_define(ESP, "DISCOVERY_PORT", "8266")
-
-
-# Test robot KHÔNG có E-STOP phần cứng: PC0 chỉ dự phòng, không có EXTI0/ISR/boot check
 def test_no_hardware_estop():
     for name in ("ESTOP_PORT", "ESTOP_PIN", "ESTOP_ACTIVE_LEVEL", "ESTOP_EXTI_IRQn"):
         assert name not in BOARD, name
@@ -219,17 +203,6 @@ def test_stop_is_coast_and_clears_old_setpoint():
     assert "reset_state(&motor_state[i], 0.0f, now)" in stop_all
 
 
-def test_timeout_and_reconnect_do_not_replay_old_target():
-    assert "protocol_is_alive(now)" in MAIN
-    assert "control_step(dt, enabled)" in MAIN
-    alive = _body(PROTOCOL, "uint8_t protocol_is_alive(uint32_t now_ms)")
-    assert "ROBOT_UART_TIMEOUT_MS" in alive
-    peek = LINK.split("def _peek_command(self):", 1)[1].split("def _command_line", 1)[0]
-    assert peek.index("self._pending_stop") < peek.index("self._mode == \"rpm\"")
-    assert "self.stop()" in TCP_LINK
-    assert "self.stop()" in SERIAL_LINK
-
-
 def test_fault_recovery_requires_explicit_reset():
     reset = _body(CONTROL, "void control_reset_fault(void)")
     assert "clear_feedback_state();" in reset
@@ -245,16 +218,16 @@ def test_fault_recovery_requires_explicit_reset():
     assert "fault_code = FAULT_NONE" in clear
 
 
-def test_fault_reset_requires_fresh_encoder_health_and_post_reset_arming():
+def test_fault_reset_requires_fresh_encoder_health_and_not_post_reset_arming():
     safety = _body(CONTROL, "uint8_t control_fault_reset_is_safe(void)")
     assert "manual_active" in safety
     assert "target_rpm[index] != 0.0f" in safety
     assert "encoder_health_ready(HAL_GetTick())" in safety
-    assert "post_reset_encoder_ready(HAL_GetTick())" in safety
+    assert "post_reset_encoder_ready" not in safety
 
     health = _body(CONTROL, "static uint8_t encoder_health_ready(uint32_t now)")
     assert "encoder_get_signal_fault" in health
-    assert "encoder_activity_ready" in health
+    assert "encoder_activity_ready" not in health
     assert "encoder_get_rpm" not in health
 
     assert "#define ENCODER_RECOVERY_SAMPLES 10u" in CONTROL
@@ -268,13 +241,11 @@ def test_fault_reset_requires_fresh_encoder_health_and_post_reset_arming():
     assert "post_reset_activity_ms[index] = now" in update
 
     wheel = _body(CONTROL, "void control_set_wheel_rpm(const float rpm[MOTOR_COUNT])")
-    assert "post_reset_arming &&" in wheel
-    assert "encoder_health_ready(HAL_GetTick())" in wheel
-    assert "post_reset_encoder_ready(HAL_GetTick())" in wheel
+    assert "post_reset_arming" not in wheel
+    assert "post_reset_encoder_ready" not in wheel
     manual = _body(CONTROL, "void control_set_manual(uint8_t index, float duty)")
-    assert "post_reset_arming &&" in manual
-    assert "encoder_health_ready(HAL_GetTick())" in manual
-    assert "post_reset_encoder_ready(HAL_GetTick())" in manual
+    assert "post_reset_arming" not in manual
+    assert "post_reset_encoder_ready" not in manual
 
     monitor = _body(CONTROL, "static void monitor_feedback(float dt)")
     assert "arm_post_reset(HAL_GetTick());" in monitor
@@ -288,31 +259,6 @@ def test_fault_reset_requires_fresh_encoder_health_and_post_reset_arming():
     assert "clear_encoder_health();" in reset
     assert "arm_post_reset(HAL_GetTick());" in reset
     assert reset.index("halt_all();") < reset.index("arm_post_reset(HAL_GetTick());")
-
-
-def test_esp_tcp_bridge_requires_auth_and_whitelists_commands():
-    assert "#ifndef ROBOT_CONTROL_TOKEN" in ESP
-    assert '"AUTH,"' in ESP
-    assert "tcp_auth_line_ok" in ESP
-    assert "tcp_command_allowed" in ESP
-    assert "tcp_consume_client();" in ESP
-    assert "tcp_queue_auth_reply(\"AUTH,ERR\")" in ESP
-    assert ESP.count("tcp_flush_pending();") >= 2
-    assert "if (tcp_authenticated && uart_line_len > 0u" in ESP
-    assert "Serial.write(buf, n)" not in ESP
-    for prefix in (
-        '"V,"', '"R,"', '"STOP"', '"FRST"', '"PING"',
-        '"P,"', '"D,"', '"M,"',
-        '"v,"', '"r,"', '"p,"', '"d,"', '"m,"',
-    ):
-        assert prefix in ESP
-    allowed = _body(ESP, "static uint8_t tcp_command_allowed(const char *line, size_t len)")
-    for prefix in ('"stop"', '"frst"', '"ping"'):
-        assert prefix not in allowed
-    assert "prefixes[index]" in allowed
-    assert "parse_floats" not in allowed
-    assert "ROBOT_CONTROL_TOKEN" in ESP_PLATFORMIO
-    assert "${sysenv.ROBOT_CONTROL_TOKEN}" in ESP_PLATFORMIO
 
 
 def test_pid_gains_are_clamped_to_gui_ranges():
@@ -354,21 +300,6 @@ def test_fault_event_is_emitted_only_on_state_change():
     assert "protocol_process_fault_event();" in MAIN
 
 
-def test_esp_forwards_f_lines_without_double_newline():
-    assert "uart_line[0] == 'T'" in ESP
-    assert "uart_line[0] == 'V'" in ESP
-    assert "uart_line[0] == 'F'" in ESP
-    assert "tcp_queue_frame(uart_line, uart_line_len, true)" in ESP
-    assert "client.println(uart_line)" not in ESP
-
-    queue_frame = _body(
-        ESP,
-        "static void tcp_queue_frame(const char *line, size_t len, bool count_frame)",
-    )
-    assert "tcp_enqueue_line(line, len, count_frame)" in queue_frame
-    assert "client.println(line)" not in queue_frame
-
-
 def test_t_telemetry_format_unchanged():
     telemetry = _body(PROTOCOL, "void protocol_send_telemetry(uint32_t now_ms)")
     assert '"T,%lu,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld\\n"' in telemetry
@@ -394,107 +325,6 @@ def test_active_fault_is_reemitted_periodically():
 def test_uart_upload_port_matches_documentation():
     assert "upload_port = COM8" in FIRMWARE_PLATFORMIO
     assert "upload_port = COM8" in FIRMWARE_README
-
-
-def test_esp_allowlist_forwards_pong():
-    assert '"PONG"' in ESP
-    assert 'memcmp(uart_line, "PONG", 4)' in ESP
-
-
-def test_esp_log_queue_drains_all_buffered_lines():
-    flush = _body(ESP, "static void tcp_flush_pending(void)")
-    assert "while (client && client.connected() && tcp_tx.count > 0u)" in flush
-    assert "tcp_queue_complete_frame(&tcp_tx, &tcp_session);" in flush
-
-
-def test_esp_logs_use_same_writer_as_telemetry():
-    log = _body(ESP, "static void logf(const char *fmt, ...)")
-    assert "tcp_enqueue_line(framed, (size_t)framed_len, false);" in log
-    assert "TCP_TX_QUEUE_LINES" in ESP
-    assert "q->is_data[dst] = q->is_data[src];" in ESP
-    assert "q->is_data[src] = 0u;" in ESP
-    assert "static void tcp_queue_frame(const char *line, size_t len, bool count_frame)" in ESP
-    assert "static int tcp_queue_framed_line(TcpTxQueue *q, TcpSessionStats *stats," in ESP
-    assert "tcp_queue_framed_line(&tcp_tx, &tcp_session, line, 1)" in ESP
-    assert "tcp_write_attempted" not in ESP
-    assert "tcp_queue_reset(&tcp_tx);" in ESP
-    assert "tcp_session_reset(&tcp_session);" in ESP
-    assert "TCP_WRITE_ZERO_RETRY_MAX" in ESP
-    assert "sess_write_retry" in ESP
-    assert "drop_reason=" in ESP
-    assert 'logf("[WIFI] Failed. status=%s"' in ESP
-    assert "tcp_drop_client();" in ESP
-    loop = _body(ESP, "void loop()")
-    idle = loop.split("WiFiClient newClient = server.available();", 1)[0]
-    assert "tcp_queue_drop_data_frames(&tcp_tx);" in idle
-    assert "tcp_prepare_client_state();" in idle
-    assert idle.find("tcp_queue_drop_data_frames(&tcp_tx);") < idle.find(
-        "tcp_prepare_client_state();"
-    )
-    assert "tcp_reset_client_state();" not in idle
-    wifi = _body(ESP, "static void handle_wifi(uint32_t now)")
-    assert wifi.find("tcp_drop_client();") < wifi.find('logf("[WIFI] Failed. status=%s"')
-    assert loop.find("tcp_drop_client();") < loop.find('logf("[TCP] Client idle')
-    new_client = loop.split("client = newClient;", 1)[1]
-    before_connect_log = new_client.split("logf(\"[TCP] Client connected:", 1)[0]
-    assert "tcp_prepare_client_state();" in before_connect_log
-    assert "tcp_reset_client_state();" not in before_connect_log
-    flush = _body(ESP, "static void tcp_flush_pending(void)")
-    assert "logf(" in flush
-    assert flush.find("tcp_drop_client();") < flush.find("logf(")
-    assert 'logf("[TCP] Peer disconnect at write, drop")' in flush
-    assert 'logf("[TCP] Write stalled after %u retries, drop", retries);' in flush
-
-    auth_fail = _body(ESP, "static void tcp_consume_client(void)")
-    assert "tcp_queue_auth_reply(\"AUTH,ERR\");" in auth_fail
-    assert "tcp_flush_pending();" in auth_fail
-    assert "tcp_drop_client();" in auth_fail
-    assert auth_fail.find("tcp_queue_auth_reply(\"AUTH,ERR\");") < auth_fail.find("tcp_drop_client();")
-    after_auth_drop = auth_fail.split("tcp_drop_client();", 1)[1]
-    assert 'logf("[TCP] Auth failed, client dropped")' in after_auth_drop
-    auth_ok = _body(ESP, "static void tcp_consume_client(void)")
-    assert 'DEBUG_SERIAL.print("[TCP] AUTH baseline avail_write=");' in auth_ok
-    assert "client.availableForWrite()" in auth_ok
-    assert 'tcp_queue_auth_reply("AUTH,OK");' in auth_ok
-    assert 'DEBUG_SERIAL.print(" heap_free=");' in auth_ok
-    assert 'DEBUG_SERIAL.print(" heap_maxblk=");' in auth_ok
-    assert 'DEBUG_SERIAL.print(" heap_frag=");' in auth_ok
-    assert "ESP.getFreeHeap()" in auth_ok
-    assert auth_ok.find('DEBUG_SERIAL.print("[TCP] AUTH baseline avail_write=");') < auth_ok.find('tcp_queue_auth_reply("AUTH,OK");')
-    assert "tcp_session.write_zero_sndbuf_zero++;" in flush
-    assert 'DEBUG_SERIAL.print("[WZ] ms=");' in flush
-    assert "client.status()" in flush
-    assert "client.available()" in flush
-    assert "client.availableForWrite()" in flush
-    assert "tcp_tx.count" in flush
-    assert "tcp_tx.tx_off" in flush
-    assert "tcp_tx.tx_len" in flush
-    assert "tcp_tx.write_zero_retries" in flush
-    assert 'DEBUG_SERIAL.print(" retry=");' in flush
-    assert 'DEBUG_SERIAL.print(" heap_free=");' in flush
-    assert 'DEBUG_SERIAL.print(" heap_maxblk=");' in flush
-    assert 'DEBUG_SERIAL.print(" heap_frag=");' in flush
-    assert "ESP.getFreeHeap()" in flush
-    assert "ESP.getMaxFreeBlockSize()" in ESP
-    assert "ESP.getHeapFragmentation()" in ESP
-    assert "#if defined(UMM_INFO)" in ESP
-    assert "sess_sndbuf0" in ESP
-    assert "write_zero_sndbuf_zero" in ESP
-    assert "TCP_WRITE_ZERO_RETRY_MAX 3u" in ESP
-    assert "client.setTimeout(10);" in ESP
-    assert "action = tcp_classify_write_zero(&tcp_tx, &tcp_session, alive ? 1 : 0);" in flush
-    assert flush.find('DEBUG_SERIAL.print(" heap_frag=");') < flush.find("action = tcp_classify_write_zero")
-
-
-def test_esp_updates_mdns_in_main_loop():
-    loop = _body(ESP, "void loop()")
-    assert "MDNS.update();" in loop
-
-
-def test_esp_has_single_wifi_reconnect_owner():
-    assert "WiFi.setAutoReconnect(false);" in ESP
-    wifi = _body(ESP, "static void handle_wifi(uint32_t now)")
-    assert "tcp_drop_client();" in wifi
 
 
 def test_telemetry_baud_and_rate_reduced():

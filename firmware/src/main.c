@@ -15,6 +15,7 @@ TIM_HandleTypeDef htim4;
 IWDG_HandleTypeDef hiwdg;
 
 static uint8_t rx_byte;
+static volatile uint32_t uart_rx_error_count;
 
 static void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
@@ -176,11 +177,11 @@ static void MX_TIM_Encoder_Common(TIM_HandleTypeDef *htim, TIM_TypeDef *instance
     sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
     sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
     sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
-    sConfig.IC1Filter = 6;
+    sConfig.IC1Filter = 15;
     sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
     sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
     sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
-    sConfig.IC2Filter = 6;
+    sConfig.IC2Filter = 15;
     if (HAL_TIM_Encoder_Init(htim, &sConfig) != HAL_OK) Error_Handler();
 
     sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
@@ -264,7 +265,7 @@ static void MX_GPIO_Init(void)
     init.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(DRV_EN_PORT, &init);
 
-    /* ENC2 A (PB10, EXTI10) + B (PB11, EXTI11) – giải mã quadrature x4 */
+    /* ENC2 A (PB8, EXTI8) + B (PB9, EXTI9) – giải mã quadrature x4 */
     init.Pin = ENC2_A_PIN;
     init.Mode = GPIO_MODE_IT_RISING_FALLING;
     init.Pull = GPIO_PULLUP;
@@ -277,18 +278,18 @@ static void MX_GPIO_Init(void)
     init.Speed = GPIO_SPEED_FREQ_HIGH;
     HAL_GPIO_Init(ENC2_B_PORT, &init);
 
-    /* ENC4 A (PB8, EXTI8) + B (PB9, EXTI9) – giải mã quadrature x4 */
-    init.Pin = ENC4_A_PIN;
+    /* ENC3 A (PB10, EXTI10) + B (PB11, EXTI11) – giải mã quadrature x4 */
+    init.Pin = ENC3_A_PIN;
     init.Mode = GPIO_MODE_IT_RISING_FALLING;
     init.Pull = GPIO_PULLUP;
     init.Speed = GPIO_SPEED_FREQ_HIGH;
-    HAL_GPIO_Init(ENC4_A_PORT, &init);
+    HAL_GPIO_Init(ENC3_A_PORT, &init);
 
-    init.Pin = ENC4_B_PIN;
+    init.Pin = ENC3_B_PIN;
     init.Mode = GPIO_MODE_IT_RISING_FALLING;
     init.Pull = GPIO_PULLUP;
     init.Speed = GPIO_SPEED_FREQ_HIGH;
-    HAL_GPIO_Init(ENC4_B_PORT, &init);
+    HAL_GPIO_Init(ENC3_B_PORT, &init);
 
     /* PC0 giữ RESERVED / NOT CONNECTED: không cấu hình GPIO hay EXTI. */
 
@@ -358,7 +359,7 @@ void HAL_TIM_Encoder_MspInit(TIM_HandleTypeDef *htim)
     } else if (htim->Instance == TIM4) {
         __HAL_RCC_TIM4_CLK_ENABLE();
         __HAL_RCC_GPIOB_CLK_ENABLE();
-        init.Pin = ENC3_A_PIN | ENC3_B_PIN;
+        init.Pin = ENC4_A_PIN | ENC4_B_PIN;
         init.Mode = GPIO_MODE_INPUT;
         init.Pull = GPIO_PULLUP;
         HAL_GPIO_Init(GPIOB, &init);
@@ -399,6 +400,11 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
     if (huart->Instance == USART2) {
+        uart_rx_error_count++;
+        __HAL_UART_CLEAR_OREFLAG(huart);
+        __HAL_UART_CLEAR_NEFLAG(huart);
+        __HAL_UART_CLEAR_FEFLAG(huart);
+        __HAL_UART_CLEAR_PEFLAG(huart);
         HAL_UART_Receive_IT(&huart2, &rx_byte, 1u);
     }
 }
@@ -422,18 +428,6 @@ void USART2_IRQHandler(void)
 
 void EXTI9_5_IRQHandler(void)
 {
-    if (__HAL_GPIO_EXTI_GET_IT(ENC4_A_PIN) != RESET) {
-        __HAL_GPIO_EXTI_CLEAR_IT(ENC4_A_PIN);
-        control_encoder_isr(MOTOR_M4);
-    }
-    if (__HAL_GPIO_EXTI_GET_IT(ENC4_B_PIN) != RESET) {
-        __HAL_GPIO_EXTI_CLEAR_IT(ENC4_B_PIN);
-        control_encoder_isr(MOTOR_M4);
-    }
-}
-
-void EXTI15_10_IRQHandler(void)
-{
     if (__HAL_GPIO_EXTI_GET_IT(ENC2_A_PIN) != RESET) {
         __HAL_GPIO_EXTI_CLEAR_IT(ENC2_A_PIN);
         control_encoder_isr(MOTOR_M2);
@@ -444,8 +438,21 @@ void EXTI15_10_IRQHandler(void)
     }
 }
 
+void EXTI15_10_IRQHandler(void)
+{
+    if (__HAL_GPIO_EXTI_GET_IT(ENC3_A_PIN) != RESET) {
+        __HAL_GPIO_EXTI_CLEAR_IT(ENC3_A_PIN);
+        control_encoder_isr(MOTOR_M3);
+    }
+    if (__HAL_GPIO_EXTI_GET_IT(ENC3_B_PIN) != RESET) {
+        __HAL_GPIO_EXTI_CLEAR_IT(ENC3_B_PIN);
+        control_encoder_isr(MOTOR_M3);
+    }
+}
+
 void HardFault_Handler(void)
 {
+    motor_driver_enable(0u);
     motor_stop_all();
     __disable_irq();
     while (1) {}
@@ -453,6 +460,7 @@ void HardFault_Handler(void)
 
 static void Error_Handler(void)
 {
+    motor_driver_enable(0u);
     motor_stop_all();
     __disable_irq();
     while (1) {}
