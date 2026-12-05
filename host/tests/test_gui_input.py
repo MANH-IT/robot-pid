@@ -46,7 +46,7 @@ def test_key_shortcuts_do_not_drive_robot_from_text_entries():
 def test_key_shortcuts_still_work_on_regular_widgets():
     gui = SimpleNamespace(directions=set(), _pulse_stop=lambda **kwargs: None,
                           _recompute=lambda: None,
-                          link=SimpleNamespace(stop=lambda: None))
+                          link=SimpleNamespace(stop=lambda **kwargs: None))
     gui._direction_for = lambda event: RobotGUI._direction_for(gui, event)
     RobotGUI._on_key_press(gui, _event("w", "w"))
     assert gui.directions == {"forward"}
@@ -59,7 +59,7 @@ def test_key_release_sends_immediate_stop_when_no_direction_held():
     stops = []
     link = SimpleNamespace(
         operator_set_velocity=lambda vx, vy, omega: velocities.append((vx, vy, omega)),
-        stop=lambda: stops.append(True),
+        stop=lambda **kwargs: stops.append(True),
     )
     gui = SimpleNamespace(
         directions=set(),
@@ -190,7 +190,8 @@ def test_stop_button_blink_is_wired_to_widgets():
     source = (Path(__file__).resolve().parents[1] / "robot_host" / "gui.py").read_text()
     assert "self._stop_buttons = []" in source
     assert "self._stop_buttons.append(stop_button)" in source
-    assert "button.configure(bg=self._stop_button_color)" in source
+    assert "stop_button_color = RED if self._stop_blink else BG" in source
+    assert "button.configure(bg=stop_button_color)" in source
 
 
 class _Var(object):
@@ -403,63 +404,6 @@ def test_on_close_cancels_scheduled_callbacks_and_marks_closed():
     assert pulse_stops == [True]
 
 
-def _endpoint_gui(host="1.2.3.4", port=8080, connected=True):
-    calls = {"set_endpoint": [], "reconnect": 0}
-    logs = []
-
-    class _Link(object):
-        def set_endpoint(self, new_host, new_port):
-            calls["set_endpoint"].append((new_host, new_port))
-            return True
-
-        def reconnect(self):
-            calls["reconnect"] += 1
-            return True
-
-        def snapshot(self):
-            return {"connected": connected}
-
-    gui = SimpleNamespace(
-        config=SimpleNamespace(transport="tcp", tcp_host=host, tcp_port=port),
-        tcp_host_var=_Var(host),
-        tcp_port_var=_Var(str(port)),
-        link=_Link(),
-        _log=lambda message, level="info": logs.append((message, level)),
-    )
-    return gui, calls, logs
-
-
-def test_auto_discovery_same_endpoint_connected_keeps_session():
-    gui, calls, logs = _endpoint_gui(connected=True)
-    gui._apply_endpoint = RobotGUI._apply_endpoint.__get__(gui, RobotGUI)
-    RobotGUI._on_discover_done(gui, ("1.2.3.4", 8080))
-    assert calls["set_endpoint"] == [("1.2.3.4", 8080)]
-    assert calls["reconnect"] == 0
-    assert any("giữ nguyên phiên" in message for message, _ in logs)
-
-
-def test_auto_discovery_same_endpoint_disconnected_retries():
-    gui, calls, logs = _endpoint_gui(connected=False)
-    gui._apply_endpoint = RobotGUI._apply_endpoint.__get__(gui, RobotGUI)
-    RobotGUI._on_discover_done(gui, ("1.2.3.4", 8080))
-    assert calls["set_endpoint"] == [("1.2.3.4", 8080)]
-    assert calls["reconnect"] == 1
-
-
-def test_auto_discovery_changed_endpoint_reconnects_once_via_set_endpoint():
-    gui, calls, logs = _endpoint_gui(host="1.2.3.4", port=8080, connected=True)
-    gui._apply_endpoint = RobotGUI._apply_endpoint.__get__(gui, RobotGUI)
-    RobotGUI._on_discover_done(gui, ("1.2.3.5", 8080))
-    assert calls["set_endpoint"] == [("1.2.3.5", 8080)]
-    assert calls["reconnect"] == 0
-    assert any("Đổi endpoint" in message for message, _ in logs)
-
-
-def test_manual_reconnect_same_endpoint_still_reconnects():
-    gui, calls, logs = _endpoint_gui(connected=True)
-    RobotGUI._apply_endpoint(gui)
-    assert calls["set_endpoint"] == [("1.2.3.4", 8080)]
-    assert calls["reconnect"] == 1
 
 
 def test_unmap_is_edge_triggered_and_map_clears_hidden_state():

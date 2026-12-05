@@ -9,7 +9,6 @@ import tkinter.font as tkfont
 from collections import deque
 from tkinter import filedialog, messagebox, ttk
 
-from .discovery import discover
 from .profiles import (
     ProfileError,
     default_path,
@@ -35,7 +34,7 @@ _PALETTE_NAME = "light"
 
 BG = HEADER_BG = PANEL = CARD = CARD_ALT = BORDER = ""
 TEXT = MUTED = DIM = ACCENT = ACCENT_HOVER = ACCENT_TEXT = ""
-GREEN = GREEN_HOVER = YELLOW = WARN = RED = RED_HOVER = PURPLE = ""
+GREEN = GREEN_HOVER = YELLOW = WARN = RED = RED_HOVER = PURPLE = CYAN = ""
 INPUT = TROUGH = CHART_BG = NEUTRAL_HOVER = BANNER_BG = ""
 WHEEL_COLORS = ()
 
@@ -127,8 +126,6 @@ class RobotGUI(object):
         self._position_goal = None
         self._telemetry_log = deque(maxlen=60000)
         self._log_entries = deque(maxlen=3000)
-        self._discover_running = False
-        self._discover_result = None
         self._banner_visible = False
         self._last_connected = None
         self._last_fresh = False
@@ -146,6 +143,19 @@ class RobotGUI(object):
         self._map_show_grid = True
         self._map_drag = None
         self._map_drag_moved = False
+        self._chart_dirty = True
+        self._last_rendered_chart_key = None
+        self._last_status_key = None
+        self._last_banner_key = None
+        self._last_footer_text = None
+        self._last_mode_value = None
+        self._last_target_text = None
+        self._last_pose_key = None
+        self._last_distance_m = None
+        self._last_odometry_reliable = None
+        self._last_map_stats = None
+        self._map_needs_draw = True
+        self._map_dirty = True
 
         self.root = tk.Tk()
         self.root.title("Mecanum Control Center")
@@ -340,12 +350,13 @@ class RobotGUI(object):
         button.bind("<Leave>", lambda event, n=name: self._release(n), add="+")
         return button
 
-    def _card(self, parent, title, subtitle=None):
+    def _card(self, parent, title, subtitle=None, accent=None):
         """Tạo khung card với tiêu đề và subtitle"""
         outer = tk.Frame(parent, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         head = tk.Frame(outer, bg=CARD)
         head.pack(fill="x", padx=14, pady=(10, 0))
-        tk.Frame(head, bg=ACCENT, width=3, height=14).pack(side="left", padx=(0, 8))
+        bar_color = accent if accent else ACCENT
+        tk.Frame(head, bg=bar_color, width=3, height=14).pack(side="left", padx=(0, 8))
         self._label(head, title, size=10, bold=True).pack(side="left")
         if subtitle:
             self._label(head, subtitle, size=8, color=MUTED).pack(side="right")
@@ -464,7 +475,7 @@ class RobotGUI(object):
         ).pack(side="right", padx=(0, 8))
 
     def _build_banner(self):
-        """Banner cảnh báo mất kết nối / telemetry cũ, kèm nút kết nối lại."""
+        """Banner cảnh báo mất kết nối / telemetry cũ."""
         self._banner_bg = BANNER_BG
         self._banner_visible = False
         self.banner = tk.Frame(
@@ -490,18 +501,6 @@ class RobotGUI(object):
             anchor="w",
             justify="left",
         ).pack(side="left", padx=(8, 12), fill="x", expand=True)
-        self.banner_button = self._button(
-            inner,
-            "Kết nối lại ngay",
-            self._reconnect_now,
-            kind="accent",
-            size=9,
-            padx=10,
-            pady=4,
-        )
-        self.banner_button.pack(side="right")
-        if self.config.transport != "tcp":
-            self.banner_button.pack_forget()
 
     def _set_banner(self, text):
         """Hiện/ẩn banner; chỉ cập nhật widget khi trạng thái đổi để tránh nhấp nháy."""
@@ -546,13 +545,6 @@ class RobotGUI(object):
         self._toast_after = None
         self.toast.place_forget()
 
-    def _reconnect_now(self):
-        """Buộc kết nối lại ngay từ banner (chỉ link TCP hỗ trợ)."""
-        if self.link.reconnect():
-            self._log("Yêu cầu kết nối lại…")
-            self._toast("Đang kết nối lại…", "info")
-        else:
-            self._log("Link không hỗ trợ kết nối lại; kiểm tra cáp/cổng", "warn")
 
     def _theme_button_text(self):
         return "NỀN TỐI" if self.theme_name == "light" else "NỀN SÁNG"
@@ -603,7 +595,7 @@ class RobotGUI(object):
         steps = (
             (
                 "Kết nối robot",
-                "Chọn USB-UART, WiFi TCP hoặc chạy mô phỏng ở thẻ KẾT NỐI; "
+                "Chọn USB-UART hoặc chạy mô phỏng ở thẻ KẾT NỐI; "
                 "banner trên cùng báo trạng thái và telemetry cũ.",
             ),
             (
@@ -1183,66 +1175,31 @@ class RobotGUI(object):
         self._build_log_tab(log_tab)
 
     def _build_connection_card(self, parent):
-        """Card kết nối: địa chỉ TCP, trạng thái, dò ESP, kết nối lại."""
-        card, body = self._card(parent, "KẾT NỐI", self.config.connection_detail)
-        card.pack(fill="x", pady=(0, 10))
-        body.grid_columnconfigure(1, weight=1)
+        """Card kết nối: trạng thái endpoint serial/sim."""
+        card, body = self._card(parent, "KẾT NỐI", "robot", accent=CYAN)
+        card.pack(fill="x", pady=(0, 12))
 
-        self._label(body, "Kênh", size=8, color=MUTED).grid(row=0, column=0, sticky="w", pady=3)
-        self._label(body, self.config.transport_label, size=9, mono=True).grid(
+        body.columnconfigure(1, weight=1)
+        self._label(body, "Địa chỉ", size=8, color=MUTED).grid(
+            row=0, column=0, sticky="w", pady=3
+        )
+        self._label(body, self.config.connection_label, size=9, mono=True).grid(
             row=0, column=1, sticky="e", pady=3
         )
 
-        if self.config.transport == "tcp":
-            self.tcp_host_var = tk.StringVar(value=self.config.tcp_host)
-            self.tcp_port_var = tk.StringVar(value=str(self.config.tcp_port))
-            self._label(body, "Địa chỉ", size=8, color=MUTED).grid(
-                row=1, column=0, sticky="w", pady=3
-            )
-            target = tk.Frame(body, bg=CARD)
-            target.grid(row=1, column=1, sticky="e", pady=3)
-            ttk.Entry(
-                target, textvariable=self.tcp_host_var, width=13, style="Dark.TEntry"
-            ).pack(side="left")
-            self._label(target, ":", size=9, color=MUTED).pack(side="left", padx=2)
-            ttk.Entry(
-                target, textvariable=self.tcp_port_var, width=6, style="Dark.TEntry"
-            ).pack(side="left")
-            actions = tk.Frame(body, bg=CARD)
-            actions.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
-            self._button(
-                actions, "Dò ESP", self._discover_esp, size=8, padx=10, pady=4
-            ).pack(side="left")
-            self._button(
-                actions,
-                "Kết nối lại",
-                self._apply_endpoint,
-                kind="accent",
-                size=8,
-                padx=10,
-                pady=4,
-            ).pack(side="left", padx=(6, 0))
-        else:
-            self._label(body, "Địa chỉ", size=8, color=MUTED).grid(
-                row=1, column=0, sticky="w", pady=3
-            )
-            self._label(body, self.config.connection_label, size=9, mono=True).grid(
-                row=1, column=1, sticky="e", pady=3
-            )
-
         self._label(body, "Trạng thái", size=8, color=MUTED).grid(
-            row=3, column=0, sticky="w", pady=3
+            row=1, column=0, sticky="w", pady=3
         )
         self.conn_state_var = tk.StringVar(value="Đang khởi tạo...")
         self._label(body, "", size=9, mono=True, textvariable=self.conn_state_var).grid(
-            row=3, column=1, sticky="e", pady=3
+            row=1, column=1, sticky="e", pady=3
         )
         self._label(body, "Telemetry", size=8, color=MUTED).grid(
-            row=4, column=0, sticky="w", pady=3
+            row=2, column=0, sticky="w", pady=3
         )
         self.conn_age_var = tk.StringVar(value="--")
         self._label(body, "", size=9, mono=True, textvariable=self.conn_age_var).grid(
-            row=4, column=1, sticky="e", pady=3
+            row=2, column=1, sticky="e", pady=3
         )
         self.conn_error_var = tk.StringVar(value="")
         self._label(
@@ -1253,67 +1210,7 @@ class RobotGUI(object):
             textvariable=self.conn_error_var,
             wraplength=210,
             justify="left",
-        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
-
-    def _discover_esp(self):
-        """Dò ESP8266 qua UDP discovery ở thread nền (không chặn GUI)."""
-        if self.config.transport != "tcp":
-            self._log("Dò ESP chỉ dùng cho kết nối TCP", "warn")
-            return
-        if self._discover_running:
-            return
-        self._discover_running = True
-        self.conn_state_var.set("Đang dò ESP...")
-        self._log("Dò ESP8266 qua UDP 8266...")
-        threading.Thread(target=self._discover_worker, name="discover", daemon=True).start()
-
-    def _discover_worker(self):
-        endpoint = discover()
-        self._discover_result = (endpoint,)
-        self._discover_running = False
-
-    def _on_discover_done(self, endpoint):
-        if endpoint is None:
-            self._log("Không tìm thấy ESP8266 (kiểm tra hotspot/nguồn ESP)", "error")
-            return
-        host, port = endpoint
-        self.tcp_host_var.set(host)
-        self.tcp_port_var.set(str(port))
-        self._log("Tìm thấy ESP tại %s:%d" % (host, port))
-        self._apply_endpoint(force_reconnect=False)
-
-    def _apply_endpoint(self, force_reconnect=True):
-        """Áp địa chỉ TCP; kết nối lại khi cần hoặc khi người dùng yêu cầu."""
-        if self.config.transport != "tcp":
-            return
-        try:
-            host = self.tcp_host_var.get().strip()
-            port = int(self.tcp_port_var.get())
-        except (tk.TclError, ValueError):
-            self._log("Địa chỉ TCP không hợp lệ", "error")
-            return
-        if not host or not 1 <= port <= 65535:
-            self._log("Địa chỉ TCP không hợp lệ", "error")
-            return
-        try:
-            current_port = int(self.config.tcp_port)
-        except (TypeError, ValueError):
-            current_port = None
-        changed = (host != str(self.config.tcp_host)) or (current_port != port)
-        connected = self.link.snapshot()["connected"]
-        if not self.link.set_endpoint(host, port):
-            self._log("Link hiện tại không hỗ trợ đổi địa chỉ", "error")
-            return
-        if changed:
-            self._log("Đổi endpoint, kết nối lại tới %s:%d" % (host, port))
-        elif force_reconnect:
-            self.link.reconnect()
-            self._log("Kết nối lại tới %s:%d" % (host, port))
-        elif connected:
-            self._log("ESP tại %s:%d đang kết nối, giữ nguyên phiên" % (host, port))
-        else:
-            self.link.reconnect()
-            self._log("Kết nối lại tới %s:%d" % (host, port))
+        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
     def _build_motion_card(self, parent):
         """Xây dựng card chuyển động (tốc độ, xoay, phím tắt)"""
@@ -2509,10 +2406,11 @@ class RobotGUI(object):
         if blocked is None:
             blocked = set()
             self._blocked_directions = blocked
-        if name in held and name in blocked:
+        if name in held:
             return
         held.add(name)
-        blocked.discard(name)
+        if name in blocked:
+            return
         self._pulse_stop(status="Đã dừng (điều khiển tay)")
         self.directions.add(name)
         self._recompute()
@@ -2520,15 +2418,18 @@ class RobotGUI(object):
     def _release(self, name):
         """Xóa direction khỏi set và recompute velocity"""
         held = getattr(self, "_held_directions", None)
+        was_held = held is not None and name in held
         if held is not None:
             held.discard(name)
         blocked = getattr(self, "_blocked_directions", None)
         if blocked is not None:
             blocked.discard(name)
+        if not was_held or name not in self.directions:
+            return
         self.directions.discard(name)
         self._recompute()
         if not self.directions:
-            self.link.stop()
+            self.link.stop(immediate=True)
 
     def _update_motion_labels(self):
         """Cập nhật label tốc độ và xoay"""
@@ -3258,11 +3159,11 @@ class RobotGUI(object):
 
     def _on_chart_motion(self, event):
         self._chart_cursor_x = event.x
-        self._draw_chart()
+        self._chart_dirty = True
 
     def _on_chart_leave(self, _event):
         self._chart_cursor_x = None
-        self._draw_chart()
+        self._chart_dirty = True
 
     def _toggle_chart_pause(self):
         self._chart_paused = not self._chart_paused
@@ -3274,7 +3175,7 @@ class RobotGUI(object):
             if self._chart_paused
             else "Tiếp tục cập nhật biểu đồ RPM"
         )
-        self._draw_chart()
+        self._chart_dirty = True
 
     def _chart_zoom(self, direction):
         try:
@@ -3284,7 +3185,7 @@ class RobotGUI(object):
         index = min(max(index - (1 if direction > 0 else -1), 0), len(self._chart_windows) - 1)
         self._chart_window_s = self._chart_windows[index]
         self.chart_window_var.set("%gs" % self._chart_window_s)
-        self._draw_chart()
+        self._chart_dirty = True
 
     def _chart_pan(self, newer):
         bounds = self._chart_bounds()
@@ -3296,11 +3197,11 @@ class RobotGUI(object):
             self._chart_offset_s = max(0.0, self._chart_offset_s - step)
         else:
             self._chart_offset_s = min(max_offset, self._chart_offset_s + step)
-        self._draw_chart()
+        self._chart_dirty = True
 
     def _chart_latest(self):
         self._chart_offset_s = 0.0
-        self._draw_chart()
+        self._chart_dirty = True
 
     def _export_chart_csv(self):
         if not self.history_times:
@@ -3661,12 +3562,12 @@ class RobotGUI(object):
         self._map_draw_full()
 
     def _update_map(self, snapshot):
-        """Cập nhật trail từ snapshot; canvas chỉ vẽ khi đang hiển thị."""
+        """Cập nhật trail từ snapshot; chỉ redraw khi có thay đổi."""
         pose = snapshot["pose"]
         velocity = snapshot.get("velocity", (0.0, 0.0, 0.0))
         previous_distance = self._trajectory.statistics()["total_distance_m"]
+        added = False
         if snapshot["distance_m"] + 1e-6 < previous_distance:
-            # Odometry vừa được reset: gốc tọa độ đổi, trail cũ không còn đúng.
             self._trajectory.reset_trail(
                 time.monotonic(),
                 pose.x,
@@ -3678,30 +3579,56 @@ class RobotGUI(object):
                 distance_m=snapshot["distance_m"],
             )
             self._log("Odometry được reset — đã đặt lại trail bản đồ")
+            self._map_dirty = True
         else:
-            self._trajectory.update(
-                time.monotonic(),
-                pose.x,
-                pose.y,
-                pose.theta,
-                velocity[0],
-                velocity[1],
-                velocity[2],
-                distance_m=snapshot["distance_m"],
+            added = bool(
+                self._trajectory.update(
+                    time.monotonic(),
+                    pose.x,
+                    pose.y,
+                    pose.theta,
+                    velocity[0],
+                    velocity[1],
+                    velocity[2],
+                    distance_m=snapshot["distance_m"],
+                )
             )
-        self._map_update_stats()
+
+        stats = self._trajectory.statistics()
+        stats_key = (
+            round(stats["x"], 3),
+            round(stats["y"], 3),
+            round(stats["theta"], 2),
+            round(stats["displacement_m"], 3),
+            round(stats["total_distance_m"], 3),
+            round(stats["trail_distance_m"], 3),
+            stats["samples"],
+            round(stats["vx"], 2),
+            round(stats["vy"], 2),
+            round(stats["omega"], 2),
+        )
+        if stats_key != getattr(self, "_last_map_stats", None):
+            self._last_map_stats = stats_key
+            self._map_update_stats()
+
         width, height = self._map_canvas_size()
         if width < 20 or height < 20:
             return
         self._map_view.set_size(width, height)
-        if self._trajectory.redraw_required:
+
+        if self._trajectory.redraw_required or getattr(self, "_map_needs_draw", False):
+            self._map_needs_draw = False
+            self._map_dirty = False
             self._map_draw_full()
             return
         if self._map_follow and self._map_follow_needs_recenter(pose):
             self._map_view.center_on(pose.x, pose.y)
             self._map_draw_full()
+            self._map_dirty = False
             return
-        self._map_draw_incremental()
+        if added or getattr(self, "_map_dirty", False):
+            self._map_draw_incremental()
+            self._map_dirty = False
 
     def _map_update_stats(self):
         if not hasattr(self, "map_pose_var"):
@@ -4498,7 +4425,8 @@ class RobotGUI(object):
                 self._position_run_seq = run_seq
                 draw_full = getattr(self, "_map_draw_full", None)
                 if hasattr(self, "_map_canvas") and callable(draw_full):
-                    draw_full()
+                    self._map_needs_draw = True
+
             telemetry = snapshot["telemetry"]
             safety_state = snapshot.get("safety_state")
             if (
@@ -4508,56 +4436,51 @@ class RobotGUI(object):
                 RobotGUI._on_safety_latch(self)
             self._last_safety_state = safety_state
 
-            if self._discover_result is not None:
-                result, self._discover_result = self._discover_result, None
-                self._on_discover_done(result[0])
-
             stopped = bool(snapshot.get("safety_latched"))
-            if snapshot["connected"] and fresh and stopped:
+            connected = bool(snapshot["connected"])
+            if connected and fresh and stopped:
                 status = "ĐÃ DỪNG"
                 color = YELLOW
-                self._stop_button_color = YELLOW
-            elif snapshot["connected"] and fresh:
+                stop_button_color = YELLOW
+            elif connected and fresh:
                 status = "MÔ PHỎNG" if self.simulated else "ĐÃ KẾT NỐI"
                 color = YELLOW if self.simulated else GREEN
-                # Đặt lại màu nút STOP khi có kết nối
-                self._stop_button_color = GREEN
-            elif snapshot["connected"]:
+                stop_button_color = GREEN
+            elif connected:
                 status = "CHỜ TELEMETRY"
                 color = YELLOW
-                self._stop_button_color = YELLOW
+                stop_button_color = YELLOW
             else:
                 status = "MẤT KẾT NỐI"
                 color = RED
-                # Nhấp nháy nút STOP khi mất kết nối
-                if not hasattr(self, '_stop_blink') or self._stop_blink:
-                    self._stop_button_color = RED
-                    self._stop_blink = not self._stop_blink
-                else:
-                    self._stop_button_color = BG
-                    self._stop_blink = not self._stop_blink
-            live_buttons = []
-            for button in self._stop_buttons:
-                if not self._widget_alive(button):
-                    continue
-                live_buttons.append(button)
-                button.configure(bg=self._stop_button_color)
-            self._stop_buttons = live_buttons
-            self.status_var.set(status)
-            # Chữ cảnh báo dùng cam đậm để đủ tương phản trên nền trắng.
-            self.status_label.configure(fg=WARN if color == YELLOW else color)
-            self.status_dot.itemconfig(self._status_dot_id, fill=color)
+                self._stop_blink = not getattr(self, "_stop_blink", False)
+                stop_button_color = RED if self._stop_blink else BG
 
-            connected = bool(snapshot["connected"])
+            if getattr(self, "_stop_button_color", None) != stop_button_color:
+                self._stop_button_color = stop_button_color
+                live_buttons = []
+                for button in self._stop_buttons:
+                    if not self._widget_alive(button):
+                        continue
+                    live_buttons.append(button)
+                    try:
+                        button.configure(bg=stop_button_color)
+                    except tk.TclError:
+                        continue
+                self._stop_buttons = live_buttons
+
+            status_key = (status, color)
+            if status_key != getattr(self, "_last_status_key", None):
+                self._last_status_key = status_key
+                self.status_var.set(status)
+                self.status_label.configure(fg=WARN if color == YELLOW else color)
+                self.status_dot.itemconfig(self._status_dot_id, fill=color)
+
             if not connected:
                 detail = " — %s" % snapshot["error"][:70] if snapshot["error"] else ""
-                self._set_banner(
-                    "MẤT KẾT NỐI — đang tự động kết nối lại%s" % detail
-                )
+                self._set_banner("MẤT KẾT NỐI — đang tự động kết nối lại%s" % detail)
             elif not fresh:
-                self._set_banner(
-                    "CHỜ TELEMETRY — kiểm tra nguồn STM32/ESP hoặc cáp UART"
-                )
+                self._set_banner("CHỜ TELEMETRY — kiểm tra nguồn STM32/ESP hoặc cáp UART")
             elif snapshot.get("fault_code", 0):
                 code = snapshot["fault_code"]
                 mask = snapshot.get("fault_mask", 0)
@@ -4583,25 +4506,32 @@ class RobotGUI(object):
 
             if snapshot["age_s"] is not None:
                 age_ms = snapshot["age_s"] * 1000.0
-                self.age_var.set("telemetry %.0f ms" % age_ms)
-                self.age_label.configure(
-                    fg=GREEN if age_ms < 120.0 else (TEXT if age_ms < 500.0 else RED)
-                )
+                age_text = "telemetry %.0f ms" % age_ms
+                age_color = GREEN if age_ms < 120.0 else (TEXT if age_ms < 500.0 else RED)
             else:
-                self.age_var.set("telemetry --")
-                self.age_label.configure(fg=DIM)
+                age_text = "telemetry --"
+                age_color = DIM
+            if getattr(self, "_last_age_text", None) != age_text:
+                self._last_age_text = age_text
+                self.age_var.set(age_text)
+            if getattr(self, "_last_age_color", None) != age_color:
+                self._last_age_color = age_color
+                self.age_label.configure(fg=age_color)
 
-            self.conn_state_var.set(status)
-            if snapshot["age_s"] is not None:
-                self.conn_age_var.set("%.0f ms" % (snapshot["age_s"] * 1000.0))
-            else:
-                self.conn_age_var.set("--")
+            if getattr(self, "_last_conn_state", None) != status:
+                self._last_conn_state = status
+                self.conn_state_var.set(status)
+            conn_age = "%.0f ms" % (snapshot["age_s"] * 1000.0) if snapshot["age_s"] is not None else "--"
+            if getattr(self, "_last_conn_age", None) != conn_age:
+                self._last_conn_age = conn_age
+                self.conn_age_var.set(conn_age)
 
-            error = snapshot["error"]
-            self.conn_error_var.set(error[:120])
-            if error and error != self._last_error:
-                self._log(error, "error")
-            self._last_error = error
+            error = snapshot.get("error") or ""
+            if error != getattr(self, "_last_error", ""):
+                self.conn_error_var.set(error[:120])
+                if error:
+                    self._log(error, "error")
+                self._last_error = error
 
             mode = snapshot["mode"]
             labels = {
@@ -4610,8 +4540,11 @@ class RobotGUI(object):
                 "manual": ("PWM", PURPLE),
             }
             mode_text, mode_color = labels.get(mode, (mode.upper(), ACCENT))
-            self.mode_var.set(mode_text)
-            self.mode_badge.configure(bg=mode_color, fg=contrast_fg(mode_color))
+            mode_key = (mode_text, mode_color)
+            if mode_key != getattr(self, "_last_mode_key", None):
+                self._last_mode_key = mode_key
+                self.mode_var.set(mode_text)
+                self.mode_badge.configure(bg=mode_color, fg=contrast_fg(mode_color))
 
             if mode == "rpm":
                 target = "B1 %.1f · B2 %.1f\nB3 %.1f · B4 %.1f" % tuple(snapshot["target_rpm"])
@@ -4619,57 +4552,83 @@ class RobotGUI(object):
                 target = "Bánh %d · duty %.3f" % snapshot["manual"]
             else:
                 target = "vx %.2f   vy %.2f   ω %.2f" % tuple(snapshot["target_velocity"])
-            self.target_var.set(target)
+            if target != getattr(self, "_last_target_text", None):
+                self._last_target_text = target
+                self.target_var.set(target)
 
             if telemetry is not None:
-                actual = telemetry.rpm_actual
-                setpoint = telemetry.rpm_setpoint
-                for index in range(4):
-                    self.rpm_labels[index].configure(text="%+.1f" % actual[index])
-                    self.sp_labels[index].configure(text="SP %+.1f" % setpoint[index])
-                    self._draw_wheel_bar(index, actual[index], setpoint[index])
-                if telemetry.t_ms != self._last_telemetry_t:
-                    if not self._chart_paused:
-                        self.history.append(tuple(actual))
-                        self.history_times.append(time.monotonic())
-                        self.history_setpoints.append(tuple(setpoint))
-                    self._telemetry_log.append(
-                        (telemetry.t_ms, tuple(actual), tuple(setpoint))
-                    )
-                    self._last_telemetry_t = telemetry.t_ms
+                telemetry_signature = (
+                    telemetry.t_ms,
+                    tuple(telemetry.rpm_actual),
+                    tuple(telemetry.rpm_setpoint),
+                )
+                if telemetry_signature != getattr(self, "_last_telemetry_signature", None):
+                    actual = telemetry.rpm_actual
+                    setpoint = telemetry.rpm_setpoint
+                    for index in range(4):
+                        self.rpm_labels[index].configure(text="%+.1f" % actual[index])
+                        self.sp_labels[index].configure(text="SP %+.1f" % setpoint[index])
+                        self._draw_wheel_bar(index, actual[index], setpoint[index])
+                    if telemetry.t_ms != getattr(self, "_last_telemetry_t", None):
+                        if not self._chart_paused:
+                            self.history.append(tuple(actual))
+                            self.history_times.append(time.monotonic())
+                            self.history_setpoints.append(tuple(setpoint))
+                            self._chart_dirty = True
+                        self._telemetry_log.append((telemetry.t_ms, tuple(actual), tuple(setpoint)))
+                        self._last_telemetry_t = telemetry.t_ms
+                    self._last_telemetry_signature = telemetry_signature
+
                 if self._pulse_active:
                     elapsed = time.monotonic() - self._pulse_on_start
                     index = self._pulse_wheels()[0]
-                    phase_target = (
-                        self._pulse_plan[self._pulse_index][0] if self._pulse_plan else 0.0
-                    )
+                    phase_target = self._pulse_plan[self._pulse_index][0] if self._pulse_plan else 0.0
                     if elapsed <= self._pulse_on_duration + 0.05:
-                        self._pulse_samples.append((elapsed, actual[index]))
-                    self._pulse_plot.append((elapsed, phase_target, actual[index]))
-                    self._draw_pulse_chart()
+                        self._pulse_samples.append((elapsed, telemetry.rpm_actual[index]))
+                    self._pulse_plot.append((elapsed, phase_target, telemetry.rpm_actual[index]))
+                    self._pulse_chart_dirty = True
             else:
-                for index in range(4):
-                    self.rpm_labels[index].configure(text="--")
-                    self.sp_labels[index].configure(text="SP --")
-                    self._draw_wheel_bar(index, None, None)
+                if getattr(self, "_last_telemetry_signature", None) != ("none",):
+                    for index in range(4):
+                        self.rpm_labels[index].configure(text="--")
+                        self.sp_labels[index].configure(text="SP --")
+                        self._draw_wheel_bar(index, None, None)
+                    self._last_telemetry_signature = ("none",)
 
             self._update_pulse_live(telemetry)
 
-            self._draw_chart()
-            self._update_motion_labels()
+            if self._pulse_active or getattr(self, "_pulse_chart_dirty", False):
+                self._draw_pulse_chart()
+                self._pulse_chart_dirty = False
+
+            if getattr(self, "_chart_dirty", False):
+                self._draw_chart()
+                self._chart_dirty = False
+
+            if getattr(self, "_motion_labels_dirty", True):
+                self._update_motion_labels()
+                self._motion_labels_dirty = False
 
             pose = snapshot["pose"]
-            self.pose_var.set(
-                "x %.3f m   y %.3f m   θ %.1f°"
-                % (pose.x, pose.y, math.degrees(pose.theta))
-            )
-            self.distance_var.set("quãng đường %.3f m" % snapshot["distance_m"])
+            pose_text = "x %.3f m   y %.3f m   θ %.1f°" % (pose.x, pose.y, math.degrees(pose.theta))
+            if pose_text != getattr(self, "_last_pose_text", None):
+                self._last_pose_text = pose_text
+                self.pose_var.set(pose_text)
+            distance_text = "quãng đường %.3f m" % snapshot["distance_m"]
+            if distance_text != getattr(self, "_last_distance_text", None):
+                self._last_distance_text = distance_text
+                self.distance_var.set(distance_text)
+
             self._update_map(snapshot)
-            self.footer_var.set(
+
+            footer_text = (
                 "Mô phỏng · lệnh %d Hz" % int(1.0 / max(self.config.command_period_s, 1e-6))
                 if self.simulated
                 else "%s · %s" % (self.config.connection_label, self.config.connection_detail)
             )
+            if footer_text != getattr(self, "_last_footer_text", None):
+                self._last_footer_text = footer_text
+                self.footer_var.set(footer_text)
         except tk.TclError:
             if getattr(self, "_closed", False) or not self._widget_alive(self.root):
                 self._closed = True

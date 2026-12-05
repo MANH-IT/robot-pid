@@ -84,12 +84,16 @@ class RobotLink(object):
     def _send_stop_now(self):
         return False
 
+    def _request_stop_now(self):
+        """Yêu cầu gửi STOP ưu tiên nhưng không tạo thread mới mỗi lần."""
+        return False
+
     def set_endpoint(self, host, port):
-        """Đổi đích kết nối (chỉ TcpLink hỗ trợ). Trả về True nếu đã áp dụng."""
+        """Đổi đích kết nối; transport serial/sim không hỗ trợ."""
         return False
 
     def reconnect(self):
-        """Buộc kết nối lại (chỉ TcpLink hỗ trợ)."""
+        """Buộc kết nối lại; transport serial/sim không hỗ trợ."""
         return False
 
     def operator_epoch(self):
@@ -153,7 +157,7 @@ class RobotLink(object):
             self.position.abort()
             return self._set_manual_locked(int(index), duty_value, self._operator_epoch)
 
-    def stop(self):
+    def stop(self, immediate=True):
         with self._lock:
             self._refresh_safety_locked()
             self.position.abort()
@@ -166,7 +170,9 @@ class RobotLink(object):
             if self._telemetry_fresh_locked():
                 self._safety_state = SAFETY_WAITING_FOR_OPERATOR
             self._pending_stop = True
-        self._send_stop_now()
+        if immediate:
+            self._request_stop_now()
+        return True
 
     def release_motion_latch(self):
         """Bỏ latch STOP để chế độ monitor có thể phát lệnh chuyển động.
