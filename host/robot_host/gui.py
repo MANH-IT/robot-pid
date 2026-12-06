@@ -2,7 +2,6 @@
 
 import csv
 import math
-import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont

@@ -1,7 +1,6 @@
 """Test hàng đợi lệnh và chế độ của RobotLink."""
 
 import math
-import socket
 import threading
 import time
 
