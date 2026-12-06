@@ -271,7 +271,6 @@ def _tick_gui(connected=False, fresh=False, telemetry=None):
             telemetry_fresh=lambda: fresh,
         ),
         simulated=False,
-        _discover_result=None,
         _stop_blink=True,
         _stop_button_color="GREEN",
         _stop_buttons=[],
@@ -308,10 +307,9 @@ def _tick_gui(connected=False, fresh=False, telemetry=None):
         pose_var=_Var(),
         distance_var=_Var(),
         footer_var=_Var(),
-        config=SimpleNamespace(command_period_s=0.02, connection_label="1.2.3.4:8080", connection_detail="WiFi TCP"),
+        config=SimpleNamespace(command_period_s=0.02, connection_label="/dev/ttyUSB0", connection_detail="USB-UART 230400"),
     )
     gui._handle_reset_feedback = lambda snapshot: None
-    gui._on_discover_done = lambda endpoint: None
     gui._set_banner = lambda message: None
     gui._toast = lambda message, kind="info": None
     gui._log = lambda message, level="info": None

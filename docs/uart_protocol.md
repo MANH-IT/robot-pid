@@ -17,7 +17,7 @@
 
 Nối chéo TX/RX, nối chung GND. Không nối 5 V của Blue Pill với USB-UART.
 
-Host kết nối trực tiếp qua **USB-UART có dây** (`/dev/ttyUSB0` hoặc `COMx`), dùng trực tiếp giao thức dưới đây. Không còn bridge WiFi/TCP hay `AUTH`/token.
+Host kết nối trực tiếp qua **USB-UART có dây** (`/dev/ttyUSB0` hoặc `COMx`), dùng trực tiếp giao thức dưới đây.
 
 ## 2. Host → STM32
 
@@ -83,21 +83,21 @@ FRST\n
 ```
 
 Lệnh này chỉ clear latch `FAULT_ENCODER_FEEDBACK` hoặc `FAULT_RUNAWAY` khi đang có fault **và** an toàn:
-không có bánh nào ở chế độ manual `M,...`, cả 4 setpoint RPM đang bằng 0, **cả 4 bánh đã đứng yên** (`|RPM| ≤ 2`, cần cho `FAULT_RUNAWAY`), không
-có bánh nào đang signal-fault, và cả 4 encoder có xung mới trong vòng 2 giây
-(kể cả xung mới sau fault/reset gần nhất).
+không có bánh nào ở chế độ manual `M,...`, cả 4 setpoint RPM đang bằng 0, **cả 4 bánh đã đứng yên** (`|RPM| ≤ 2`, cần cho `FAULT_RUNAWAY`), và
+không có bánh nào đang signal-fault. Firmware **không** yêu cầu xung encoder mới tại thời điểm reset,
+nên robot đứng yên sau fault vẫn reset được.
 
 - Thành công: `F,0,0\n` (đồng thời là sự kiện clear).
 - Không có fault: `FRST,ERR,NOFAULT\n`.
 - Setpoint/manual/encoder chưa sạch: `FRST,ERR,UNSAFE\n`.
 
-Nếu robot đứng yên không tạo xung encoder, hãy quay nhẹ bánh trước khi gửi
-`FRST`. Cửa sổ xác thực sau reset là 2 giây; sau đó firmware trở lại cơ chế
-giám sát feedback bình thường trong chu trình điều khiển.
+Sau reset firmware xóa latch/PID/setpoint và giữ chốt STOP cho tới khi có lệnh chuyển động mới;
+cơ chế giám sát feedback trở lại bình thường trong chu trình điều khiển. Nếu một bánh đang signal-fault,
+cần kiểm tra dây/encoder và quay nhẹ bánh để firmware thu đủ cạnh hợp lệ trước khi gửi `FRST`.
 
 Khi lỗi, firmware **không đổi trạng thái fault** và **không cập nhật alive timeout**.
 Khi thành công, firmware halt PWM, xóa latch/PID/setpoint rồi đánh dấu alive; setpoint
-cũ không được chạy lại. Host GUI/TCP gửi `STOP\n` rồi `FRST\n` trên cùng kết nối.
+cũ không được chạy lại. Host gửi `STOP\n` rồi `FRST\n` trên cùng kết nối.
 Firmware cũ không nhận lệnh này và sẽ bỏ qua dòng `FRST`.
 
 ### 2.5 Ping
@@ -209,8 +209,6 @@ O,<rx_dropped>,<line_overflow>\n
 - `line_overflow`: tổng số dòng bị bỏ vì dài quá `PROTOCOL_LINE_MAX`.
 - Bộ đếm là **tích lũy từ lúc reset**, không tự về 0. Host lưu giá trị mới nhất
   trong snapshot `rx_dropped` / `line_overflow`.
-- ESP8266 hiện chỉ chuyển tiếp `T/V/F/PONG`; qua WiFi, dòng `O` bị bỏ. Dùng USB-UART
-  trực tiếp nếu cần nhận sự kiện tràn cho tới khi whitelist ESP được cập nhật.
 
 ## 4. Timeout an toàn
 
@@ -253,5 +251,5 @@ Host → V,0.0000,0.0000,0.0000
 - TX dùng ring buffer non-blocking: `send_text()` chỉ xếp hàng, `protocol_tx_pump()` đẩy tối đa 8 byte mỗi vòng lặp 10 ms. Telemetry/fault không chặn `control_step()`.
 - `PING`, `STOP` và `FRST` được xử lý trước khi parse số; chỉ khớp đúng cả dòng.
 - Nếu cần thêm lệnh, giữ nguyên các lệnh cũ để không phá vỡ host.
-- Khi dùng WiFi, byte có thể đến theo gói TCP không trùng với ranh giới dòng; host và firmware đều phải đệm và tách theo `\n`. Link TCP trong host đã xử lý việc này.
-- WiFi có thể thêm trễ 5–50 ms; khi hiệu chuẩn PID nên dùng USB-UART để giảm jitter.
+- Kết nối là USB-UART có dây; host và firmware đều đệm và tách dòng theo `\n`.
+  Khi hiệu chuẩn PID nên dùng USB-UART trực tiếp để giảm jitter.

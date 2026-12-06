@@ -4,7 +4,6 @@
 import argparse
 import csv
 import os
-import socket
 import sys
 import time
 
@@ -13,87 +12,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from robot_host.protocol import format_pid, format_rpm, format_stop, parse_telemetry
 
 
-class SocketPort(object):
-    """SocketPort: wrapper socket TCP cho giao tiếp với ESP8266 bridge"""
-    def __init__(self, host, port, token=None, timeout=0.05):
-        token = os.environ.get("ROBOT_CONTROL_TOKEN", "") if token is None else token
-        if not token or "\r" in token or "\n" in token:
-            raise ValueError("Thiếu ROBOT_CONTROL_TOKEN hợp lệ cho ESP8266")
-        self._socket = socket.create_connection((host, port), timeout=1.0)
-        try:
-            self._socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-            self._socket.settimeout(1.0)
-            self._socket.sendall(("AUTH," + str(token) + "\n").encode("ascii"))
-            buffer = b""
-            deadline = time.monotonic() + 1.0
-            while time.monotonic() < deadline:
-                try:
-                    chunk = self._socket.recv(256)
-                except socket.timeout:
-                    continue
-                if not chunk:
-                    raise ConnectionError("ESP8266 đóng kết nối trước AUTH,OK")
-                buffer += chunk
-                while b"\n" in buffer:
-                    raw, buffer = buffer.split(b"\n", 1)
-                    line = raw.decode("ascii", "ignore")
-                    if line == "AUTH,OK":
-                        self._buffer = b""
-                        self._socket.settimeout(timeout)
-                        return
-                    if line == "AUTH,ERR":
-                        raise PermissionError("ESP8266 từ chối AUTH")
-                if len(buffer) > 4096:
-                    buffer = buffer[-4096:]
-            raise TimeoutError("Không nhận AUTH,OK từ ESP8266")
-        except Exception:
-            self._socket.close()
-            raise
-
-    def write(self, data):
-        """Gửi dữ liệu qua socket"""
-        self._socket.sendall(data)
-
-    def readline(self):
-        """Đọc một dòng từ socket (chờ '\n')"""
-        while b"\n" not in self._buffer:
-            try:
-                chunk = self._socket.recv(256)
-            except socket.timeout:
-                return b""
-            if not chunk:
-                return b""
-            self._buffer += chunk
-        line, self._buffer = self._buffer.split(b"\n", 1)
-        return line + b"\n"
-
-    def close(self):
-        """Đóng socket"""
-        self._socket.close()
-
-
-def parse_tcp_endpoint(value):
-    """Parse HOST[:PORT] thành (host, port)"""
-    host = value
-    port = 8080
-    if ":" in value:
-        host, raw_port = value.rsplit(":", 1)
-        port = int(raw_port)
-    return host, port
-
-
 def parse_args():
     """Parse command line arguments"""
     parser = argparse.ArgumentParser(description="Đo đáp ứng bước của một bánh")
     parser.add_argument("--port", default="/dev/ttyUSB0")
     parser.add_argument("--baud", type=int, default=230400)
-    parser.add_argument("--tcp", metavar="HOST[:PORT]", help="kết nối TCP tới ESP8266")
-    parser.add_argument(
-        "--tcp-token",
-        default=None,
-        help="token AUTH cho ESP8266 (mặc định lấy env ROBOT_CONTROL_TOKEN)",
-    )
     parser.add_argument("--wheel", type=int, default=1, choices=[1, 2, 3, 4])
     parser.add_argument("--rpm", type=float, default=100.0)
     parser.add_argument("--duration", type=float, default=3.0)
@@ -112,16 +35,12 @@ def send(serial_port, text):
 def main():
     """Chương trình chính: gửi bước RPM, ghi CSV, tính overshoot/settle"""
     args = parse_args()
-    if args.tcp:
-        host, tcp_port = parse_tcp_endpoint(args.tcp)
-        port = SocketPort(host, tcp_port, token=args.tcp_token)
-    else:
-        try:
-            import serial
-        except ImportError:
-            print("Thiếu pyserial: pip install pyserial")
-            return 1
-        port = serial.Serial(args.port, args.baud, timeout=0.05, write_timeout=0.2)
+    try:
+        import serial
+    except ImportError:
+        print("Thiếu pyserial: pip install pyserial")
+        return 1
+    port = serial.Serial(args.port, args.baud, timeout=0.05, write_timeout=0.2)
 
     targets = [0.0, 0.0, 0.0, 0.0]
     targets[args.wheel - 1] = args.rpm

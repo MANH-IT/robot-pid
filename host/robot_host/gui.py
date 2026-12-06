@@ -4479,7 +4479,7 @@ class RobotGUI(object):
                 detail = " — %s" % snapshot["error"][:70] if snapshot["error"] else ""
                 self._set_banner("MẤT KẾT NỐI — đang tự động kết nối lại%s" % detail)
             elif not fresh:
-                self._set_banner("CHỜ TELEMETRY — kiểm tra nguồn STM32/ESP hoặc cáp UART")
+                self._set_banner("CHỜ TELEMETRY — kiểm tra nguồn STM32 hoặc cáp UART")
             elif snapshot.get("fault_code", 0):
                 code = snapshot["fault_code"]
                 mask = snapshot.get("fault_mask", 0)

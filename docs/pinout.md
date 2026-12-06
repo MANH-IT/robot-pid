@@ -5,7 +5,7 @@ Thiết kế dây dưới đây được tính lại theo **BOM hiện tại** (
 - Pin Li-ion 5S 6,0 Ah (18 V danh định, 21 V khi đầy) có BMS.
 - Buck 20 A: 21 V → 12 V cho 4 × driver cầu H.
 - LM2596: 21 V → 5 V / 3 A cho Blue Pill, logic driver, encoder.
-- Buck 3,3 V: 5 V → 3,3 V / > 500 mA (dự phòng; WiFi bridge đã bỏ, host nối USB-UART).
+- Buck 3,3 V: 5 V → 3,3 V / > 500 mA (**không dùng**; host nối USB-UART).
 - 4 × JGB37-520 12 V 333 RPM + encoder Hall; 4 × driver cầu H; STM32F103C8T6.
 
 > Các giá trị dòng của động cơ là **giả thiết tiêu biểu**, phải đối chiếu datasheet lô hàng thực tế. Nếu sai khác nhiều, tính lại theo mục 2.
@@ -34,7 +34,7 @@ Pin 5S 18 V (21 V đầy) 6,0 Ah + BMS
 Nguyên tắc:
 
 - Cầu chì nằm **ngay sau pin**, trước mọi buck. Nếu sau này bổ sung E-STOP, đặt tiếp điểm cắt công suất ngay sau cầu chì; robot hiện chưa có E-STOP vật lý.
-- Buck 12 V chỉ nuôi động cơ; buck 5 V nuôi logic; buck 3,3 V chỉ nuôi ESP.
+- Buck 12 V chỉ nuôi động cơ; buck 5 V nuôi logic; buck 3,3 V **không dùng**.
 - Tất cả GND nối về **một điểm sao** tại cực âm pin/BMS.
 
 ## 2. Tính toán phụ tải và chọn nguồn
@@ -62,7 +62,7 @@ Nguyên tắc:
 | 5 V | 4 × encoder Hall | 0,08 A | 0,08 A |
 | 5 V | Đầu vào buck 3,3 V | 0,27 A | 0,39 A |
 | **5 V** | **Tổng** | **0,46 A** | **0,58 A** |
-| 3,3 V | Dự phòng (không dùng WiFi) | — | — |
+| 3,3 V | Dự phòng (**không dùng**) | — | — |
 
 ### 2.3 Dòng pin và thời gian chạy
 
@@ -94,7 +94,7 @@ Lưu ý:
 
 - Buck 12 V 20 A là đủ cho stall ngắn hạn; không chạy stall liên tục.
 - LM2596 3 A chỉ đạt 3 A khi tản nhiệt tốt; tải thực 0,58 A nên không cần heatsink lớn.
-- Buck 3,3 V loại "> 500 mA" đang sát đỉnh ESP; nếu mua mới nên chọn **≥ 1 A**.
+- Buck 3,3 V (**không dùng**) loại "> 500 mA"; nếu mua mới cho mục đích khác nên chọn **≥ 1 A**.
 
 ## 3. Chọn dây và cầu chì
 
@@ -140,7 +140,7 @@ Kiểm tra: 15 A > 9,4 A đỉnh và ≤ ampacity 14 AWG (15 A); dòng định m
 | Pin P+ | Cầu chì 15 A | 14 AWG đỏ |
 | Cầu chì | Bus + (buck 12 V, LM2596) | 14 AWG đỏ |
 | Pin P- | Điểm sao GND | 14 AWG đen |
-| Bus GND | GND các buck, BTS, Blue Pill, ESP | 14–22 AWG đen |
+| Bus GND | GND các buck, BTS, Blue Pill | 14–22 AWG đen |
 
 - Robot hiện **chưa có E-STOP vật lý**. Nếu bổ sung, chọn tiếp điểm DC ≥ 20 A (tiếp điểm AC dễ hàn dính) và đặt sau cầu chì để cắt VM 12 V trước driver.
 - Đặt cầu chì sát cực pin nhất có thể.
@@ -318,12 +318,12 @@ Thứ tự bánh: **#1 = FL, #2 = FR, #3 = RL, #4 = RR**.
 | J7 | Bus 5 V | Terminal 2P |
 | J8 | Bus 3,3 V | Terminal 2P |
 | J9 | ST-Link | Header 1×4 2,54 mm |
-| J10 | Dự phòng (trước đây cho NodeMCU V3) | Header 2×15 2,54 mm |
+| J10 | **KHÔNG DÙNG** (trước đây cho NodeMCU V3) | Header 2×15 2,54 mm |
 | J11–J14 | Động cơ + encoder | JST-XH 6P hoặc Dupont 6P |
 | J15 | USB-UART | Header 1×4 (TX, RX, GND) |
 | J16 | Blue Pill 5V/GND | Terminal 2P |
 
-- Dùng **cọc trụ đồng 40 mm** (16 cái trong BOM) để gá Blue Pill, 4 module driver, các buck và ESP lên khung mica; tránh chạm mass giữa các board.
+- Dùng **cọc trụ đồng 40 mm** (16 cái trong BOM) để gá Blue Pill, 4 module driver và các buck lên khung mica; tránh chạm mass giữa các board.
 - Xiết terminal bằng ferrule/đầu cos trước khi hàn dây 14 AWG.
 
 ## 6. Quy ước màu dây
@@ -345,11 +345,11 @@ Luôn dán nhãn hai đầu dây; không chỉ dựa vào màu.
 ## 7. Nối đất và chống nhiễu
 
 - Điểm sao GND tại **cực âm pin/BMS**; mọi GND quay về đây.
-- Tách **power GND** (pin, buck, driver power, động cơ) và **logic GND** (Blue Pill, ESP, encoder, driver logic); nối hai phần tại đúng một điểm.
+- Tách **power GND** (pin, buck, driver power, động cơ) và **logic GND** (Blue Pill, encoder, driver logic); nối hai phần tại đúng một điểm.
 - Không cho dòng động cơ chạy qua dây GND logic.
 - Dây động cơ xoắn đôi; dây encoder xoắn đôi và đi xa dây động cơ; nếu bắt buộc giao nhau thì vuông góc.
 - Nếu cáp encoder dài > 30 cm, dùng cáp có vỏ bọc, nối shield một đầu về GND.
-- Đặt tụ gốm 100 nF sát chân VCC/GND của Blue Pill, ESP và mỗi encoder.
+- Đặt tụ gốm 100 nF sát chân VCC/GND của Blue Pill và mỗi encoder.
 
 ## 8. Checklist trước khi cấp nguồn
 

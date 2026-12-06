@@ -6,7 +6,7 @@ Danh sách linh kiện thực tế cho robot Mecanum 4 bánh.
 |---|---|---|---|
 | 1 | Vi điều khiển STM32F103C8T6 (Blue Pill) | ARM Cortex-M3, 72MHz, 64KB Flash, 20KB SRAM | 1 |
 | 2 | Mạch nạp ST-Link V2 | Cổng USB, giao tiếp SWD | 1 |
-| 3 | Bo mạch phát triển sử dụng ESP8266EX, WiFi 2.4GHz. | WiFi 2.4GHz, giao tiếp UART, logic 3.3V | 1 |
+| 3 | **KHÔNG DÙNG** – Bo mạch ESP8266EX, WiFi 2.4GHz (WiFi đã bỏ khỏi dự án). | WiFi 2.4GHz, giao tiếp UART, logic 3.3V | 1 |
 | 4 | Module Driver cầu H BTS7960 | Cầu H công suất; BTS7960 dùng RPWM/LPWM. Firmware xuất **RPWM (TIM1) + LPWM (TIM3)** tương thích trực tiếp | 4 |
 | 5 | Động cơ DC giảm tốc JGB37-520 | 12V, 333 RPM, tích hợp Encoder Hall 2 kênh A/B | 4 |
 | 6 | Bánh xe Mecanum | Đường kính 80mm, con lăn góc 45° | 4 |
@@ -15,12 +15,12 @@ Danh sách linh kiện thực tế cho robot Mecanum 4 bánh.
 | 9 | Mạch hạ áp DC-DC (Mạch LM2596 có led hiển thị ) | Hạ áp 21V xuống 5V, dòng 3A | 1 |
 | 10 | Đế lấy nguồn pin | Loại chân đế 4cm, tương thích bộ pin thực tế | 1 |
 | 11 | Pin Li-ion | 5S (18V danh định, 21V khi sạc đầy), 6,0 Ah, tích hợp BMS | 1 |
-| 12 | Mạch hạ áp DC-DC (Buck) 3.3V | Hạ áp 5V xuống 3.3V, cấp dòng đỉnh > 500mA cho ESP8266 | 1 |
+| 12 | **KHÔNG DÙNG cho WiFi** – Mạch hạ áp DC-DC (Buck) 3.3V (chỉ dự phòng). | Hạ áp 5V xuống 3.3V, cấp dòng đỉnh > 500mA | 1 |
 | 13 | Dây điện Silicon | Loại 14AWG (màu đỏ - 1mét và đen – 1 mét), chịu dòng lớn | 2m |
 | 14 | Dây Jumper | Đầu đực - cái, dài 20cm | 20 sợi |
 | 15 | Terminal & Connector | Đầu nối cắm nguồn, động cơ (dạng XT60 hoặc Terminal bắt vít) | 1 bộ |
 | 16 | Cọc trụ đồng đực cái 40 mm |  | 16 cái |
-| 17 | Đế mở rộng chân cắm cho NodeMCU HW-389 |  | 1 |
+| 17 | **KHÔNG DÙNG** – Đế mở rộng chân cắm cho NodeMCU HW-389 (WiFi đã bỏ). |  | 1 |
 
 ## Sơ đồ phân phối nguồn
 

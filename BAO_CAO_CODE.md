@@ -98,7 +98,7 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
 - STM32 dùng USART2, PA2 = TX, PA3 = RX, baudrate `UART_BAUDRATE = 230400u`, 8 data / no parity / 1 stop: `firmware/include/board.h:89-94`, `firmware/include/robot_config.h:80-84`, `firmware/src/main.c:226-237`.
 - Đấu nối: STM32 PA2 (TX) → RX USB-UART, STM32 PA3 (RX) ← TX USB-UART, GND chung: `docs/pinout.md:253-262`.
 - Giao tiếp theo dòng `\n`; STM32 bỏ `\r` trong `protocol_process()`: `firmware/src/protocol.c:269-292`.
-- Kênh WiFi/ESP8266 không còn trong repo; host mặc định mở serial qua `--port` (`config.py` mặc định `COM9`): `host/robot_host/config.py:35`.
+- Kênh WiFi/ESP8266 không còn trong repo; host mặc định mở serial qua `--port` (`config.py` mặc định `/dev/ttyUSB0`; trên Windows truyền `COMx`): `host/robot_host/config.py:31`.
 
 ### B.8. File mô phỏng đấu dây và nguồn cấp
 

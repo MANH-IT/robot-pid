@@ -39,7 +39,7 @@
 #define YAW_ARM_M           ((WHEELBASE_M + TRACK_WIDTH_M) * 0.5f)
 
 /* Encoder JGB37-520: 11 PPR motor × hộp giảm tốc 1:30 × giải mã x4.
- * Cả 4 bánh dùng chung CPR: M1/M3 qua TIM2/TIM4, M2/M4 qua EXTI A+B. */
+ * Cả 4 bánh dùng chung CPR: M1/M4 qua TIM2/TIM4, M2/M3 qua EXTI A+B. */
 #define ENCODER_PPR_MOTOR   11.0f
 #define ENCODER_GEAR_RATIO  30.0f
 #define ENCODER_DECODE_MULT 4.0f

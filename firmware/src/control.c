@@ -184,6 +184,10 @@ static void monitor_feedback(float dt)
     uint8_t runaway_mask = 0u;
     uint32_t step_ms = (uint32_t)(dt * 1000.0f + 0.5f);
 
+    if (step_ms > 50u) {
+        step_ms = 50u;
+    }
+
     for (index = 0u; index < MOTOR_COUNT; index++) {
         float duty = motor_get_applied_duty(index);
         float rpm = actual_rpm[index];

@@ -90,7 +90,7 @@ typedef enum {
 #define DRV_EN_PIN          GPIO_PIN_5
 
 /* ------------------------------------------------------------
- * 5. USART2 – PA2 TX / PA3 RX → ESP8266 hoặc USB-UART
+ * 5. USART2 – PA2 TX / PA3 RX → USB-UART
  * ------------------------------------------------------------ */
 #define UART_TX_PORT        GPIOA
 #define UART_TX_PIN         GPIO_PIN_2

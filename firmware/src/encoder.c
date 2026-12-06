@@ -131,7 +131,7 @@ void encoder_handle_edge(MotorId id)
     delta = quadrature_table[index & 0x0Fu];
 
     if (delta != 0) {
-        enc->count = (int32_t)((uint32_t)enc->count + (uint32_t)delta);
+        enc->count = enc->count + (uint32_t)delta;
         enc->prev_state = state;
         enc->transition_seen = 1u;
     }
@@ -147,7 +147,7 @@ void encoder_sample_all(float dt_sec)
 
     for (id = 0u; id < MOTOR_COUNT; id++) {
         Encoder *enc = get_encoder((MotorId)id);
-        int32_t current;
+        uint32_t current;
         int32_t delta;
         uint32_t primask;
 
@@ -158,7 +158,7 @@ void encoder_sample_all(float dt_sec)
         primask = __get_PRIMASK();
         __disable_irq();
         if (enc->timer != NULL) {
-            current = (int32_t)__HAL_TIM_GET_COUNTER(enc->timer);
+            current = (uint32_t)__HAL_TIM_GET_COUNTER(enc->timer);
         } else {
             current = enc->count;
         }
@@ -169,7 +169,7 @@ void encoder_sample_all(float dt_sec)
         if (enc->timer != NULL) {
             delta = (int16_t)((uint16_t)current - (uint16_t)enc->last_count);
         } else {
-            delta = current - enc->last_count;
+            delta = (int32_t)(current - enc->last_count);
         }
 
         if (enc->invert) {
