@@ -6,7 +6,7 @@
 
 - Vi điều khiển STM32F103C8T6 (Blue Pill), ARM Cortex-M3, 72 MHz, 64 KB Flash, 20 KB SRAM: `docs/bom.md:7`; board `bluepill_f103c8`, framework `stm32cube`: `firmware/platformio.ini:6-9`.
 - Mạch nạp ST-Link V2 (SWD): `docs/bom.md:8`; env nạp ST-Link: `firmware/platformio.ini:6-10`, `firmware/platformio.ini:37-40`.
-- ESP8266EX dạng bo mạch phát triển WiFi 2.4 GHz, logic 3,3 V: `docs/bom.md:9`; firmware bridge dùng env `nodemcuv2` (NodeMCU V3): `esp8266/platformio.ini:1-10`, `docs/esp8266.md:7`.
+- ESP8266/WiFi/TCP: **ĐÃ BỎ KHỎI REPO**; firmware và host chỉ dùng USB-UART serial trực tiếp, không còn bridge WiFi: `README.md`, `docs/architecture.md`.
 - 4 module driver cầu H BTS7960, điều khiển bằng RPWM + LPWM: `docs/bom.md:10`; firmware dùng cặp kênh `TIM1_CHx + TIM3_CHx`: `firmware/src/motor.c:10-24`.
 - 4 động cơ DC giảm tốc JGB37-520 12 V, 333 RPM, encoder Hall A/B: `docs/bom.md:11`; `MAX_WHEEL_RPM = 333.0f`: `firmware/include/robot_config.h:46`.
 - 4 bánh Mecanum đường kính 80 mm: `docs/bom.md:12`; bán kính dùng trong code `WHEEL_RADIUS_M = 0.04f`: `firmware/include/robot_config.h:35`.
@@ -15,10 +15,10 @@
 - LM2596 21 V → 5 V / 3 A: `docs/bom.md:15`, `docs/pinout.md:7`.
 - Đế lấy nguồn pin 4 cm: `docs/bom.md:16`.
 - Pin Li-ion 5S, 18 V danh định / 21 V đầy, 6,0 Ah, BMS: `docs/bom.md:17`, `docs/pinout.md:5`.
-- Buck 3,3 V: 5 V → 3,3 V, đỉnh > 500 mA cho ESP8266: `docs/bom.md:18`, `docs/pinout.md:8`.
-- Dây silicon 14 AWG 2 m, dây jumper 20 sợi, terminal/connector, 16 cọc trụ đồng 40 mm, đế HW-389 cho NodeMCU: `docs/bom.md:19-23`.
+- Buck 3,3 V: 5 V → 3,3 V, đỉnh > 500 mA cho logic 3,3 V (STM32, USB-UART): `docs/bom.md:18`, `docs/pinout.md:8`.
+- Dây silicon 14 AWG 2 m, dây jumper 20 sợi, terminal/connector, 16 cọc trụ đồng 40 mm: `docs/bom.md:19-23`.
 - Host Python chạy GUI Tkinter/teleop, nhận telemetry 25 Hz: `README.md:6`, `docs/architecture.md:7-11`.
-- USB-UART 3,3 V (CP2102/CH340) thay WiFi: `docs/pinout.md:253-262`; NodeMCU V3 có USB CH340G: `docs/bom.md:47`.
+- USB-UART 3,3 V (CP2102/CH340) là kênh giao tiếp host duy nhất: `docs/pinout.md:253-262`, `docs/bom.md:47`.
 - Nút E-STOP vật lý: **KHÔNG CÓ TRONG CODE**; PC0 được ghi `RESERVED / NOT CONNECTED`, không cấu hình GPIO/EXTI: `firmware/include/board.h:12`, `firmware/include/board.h:97-102`, `docs/uart_protocol.md:217-224`.
 
 ### A.2. Thông số động cơ/encoder trong code
@@ -26,8 +26,8 @@
 - Encoder: `ENCODER_PPR_MOTOR = 11.0f` PPR motor; `ENCODER_GEAR_RATIO = 30.0f`; `ENCODER_DECODE_MULT = 4.0f`: `firmware/include/robot_config.h:40-44`.
 - `ENCODER_CPR = ENCODER_PPR_MOTOR * ENCODER_GEAR_RATIO * ENCODER_DECODE_MULT`, tức `11.0f * 30.0f * 4.0f`: `firmware/include/robot_config.h:45`; repo ghi rõ `1320 CPR` cho cả 4 bánh: `README.md:223`, `docs/architecture.md:76-79`.
 - Giải mã x4:
-  - M1/M3 dùng TIM2/TIM4 chế độ `TIM_ENCODERMODE_TI12`: `firmware/src/main.c:160-186`, `firmware/src/main.c:188`, `firmware/src/main.c:224`.
-  - M2/M4 dùng EXTI trên cả hai kênh A/B, GPIO `GPIO_MODE_IT_RISING_FALLING`: `firmware/src/main.c:257-281`; bảng quadrature x4: `firmware/src/encoder.c:5-13`.
+  - M1 dùng TIM2 (PA0/PA1) và M4 dùng TIM4 (PB6/PB7) ở chế độ `TIM_ENCODERMODE_TI12`: `firmware/src/main.c:160-186`, `firmware/src/main.c:188`, `firmware/src/main.c:224`; `firmware/include/board.h:36-63`.
+  - M2 (PB8/PB9) và M3 (PB10/PB11) dùng EXTI trên cả hai kênh A/B, GPIO `GPIO_MODE_IT_RISING_FALLING`: `firmware/src/main.c:257-281`; bảng quadrature x4: `firmware/src/encoder.c:5-13`.
 - Tốc độ tối đa: `MAX_WHEEL_RPM = 333.0f`: `firmware/include/robot_config.h:46`.
 - Bán kính bánh: `WHEEL_RADIUS_M = 0.04f`: `firmware/include/robot_config.h:35`.
 - Tên định danh `Lx`/`Ly`: **KHÔNG CÓ TRONG CODE**. Code dùng `WHEELBASE_M = 0.25f`, `TRACK_WIDTH_M = 0.20f`, `YAW_ARM_M = ((WHEELBASE_M + TRACK_WIDTH_M) * 0.5f)`: `firmware/include/robot_config.h:34-38`.
@@ -48,8 +48,8 @@
 |---|---|---|---|---|
 | PA0 | Encoder M1 (FL) kênh A | TIM2_CH1, encoder mode TI12 | Encoder #1 A | `firmware/include/board.h:36-41`; `docs/pinout.md:276` |
 | PA1 | Encoder M1 (FL) kênh B | TIM2_CH2, encoder mode TI12 | Encoder #1 B | `firmware/include/board.h:36-41`; `docs/pinout.md:277` |
-| PA2 | USART2_TX | USART2 | RX của ESP8266 GPIO13 hoặc RX USB-UART | `firmware/include/board.h:89-94`; `docs/pinout.md:278`; `docs/esp8266.md:53` |
-| PA3 | USART2_RX | USART2 | TX của ESP8266 GPIO15 hoặc TX USB-UART | `firmware/include/board.h:89-94`; `docs/pinout.md:279`; `docs/esp8266.md:54` |
+| PA2 | USART2_TX | USART2 | RX USB-UART | `firmware/include/board.h:89-94`; `docs/pinout.md:278` |
+| PA3 | USART2_RX | USART2 | TX USB-UART | `firmware/include/board.h:89-94`; `docs/pinout.md:279` |
 | PA5 | DRV_EN chung, active high | GPIO output | Chân enable chung driver (nếu dùng) | `firmware/include/board.h:88-89`; `docs/pinout.md:280` |
 | PA6 | RPWM M1 (FL) | TIM3_CH1 | Driver #1 RPWM | `firmware/include/board.h:67-68`; `docs/pinout.md:281` |
 | PA7 | LPWM M1 (FL) | TIM3_CH2 | Driver #1 LPWM | `firmware/include/board.h:79-80`; `docs/pinout.md:282` |
@@ -59,12 +59,12 @@
 | PA11 | LPWM M4 (RR) | TIM1_CH4 | Driver #4 LPWM | `firmware/include/board.h:85-86`; `docs/pinout.md:286` |
 | PB0 | RPWM M3 (RL) | TIM3_CH3 | Driver #3 RPWM | `firmware/include/board.h:71-72`; `docs/pinout.md:287` |
 | PB1 | LPWM M3 (RL) | TIM3_CH4 | Driver #3 LPWM | `firmware/include/board.h:83-84`; `docs/pinout.md:288` |
-| PB6 | Encoder M3 (RL) kênh A | TIM4_CH1, encoder mode TI12 | Encoder #3 A | `firmware/include/board.h:50-55`; `docs/pinout.md:289` |
-| PB7 | Encoder M3 (RL) kênh B | TIM4_CH2, encoder mode TI12 | Encoder #3 B | `firmware/include/board.h:50-55`; `docs/pinout.md:290` |
-| PB8 | Encoder M4 (RR) kênh A | EXTI8 + GPIO input both edges | Encoder #4 A | `firmware/include/board.h:57-62`; `firmware/src/main.c:270-275`; `docs/pinout.md:291` |
-| PB9 | Encoder M4 (RR) kênh B | EXTI9 + GPIO input both edges | Encoder #4 B | `firmware/include/board.h:57-62`; `firmware/src/main.c:277-281`; `docs/pinout.md:292` |
-| PB10 | Encoder M2 (FR) kênh A | EXTI10 + GPIO input both edges | Encoder #2 A | `firmware/include/board.h:43-48`; `firmware/src/main.c:257-262`; `docs/pinout.md:293` |
-| PB11 | Encoder M2 (FR) kênh B | EXTI11 + GPIO input both edges | Encoder #2 B | `firmware/include/board.h:43-48`; `firmware/src/main.c:264-268`; `docs/pinout.md:294` |
+| PB6 | Encoder M4 (RR) kênh A | TIM4_CH1, encoder mode TI12 | Encoder #4 A | `firmware/include/board.h:58-63`; `docs/pinout.md:289` |
+| PB7 | Encoder M4 (RR) kênh B | TIM4_CH2, encoder mode TI12 | Encoder #4 B | `firmware/include/board.h:58-63`; `docs/pinout.md:290` |
+| PB8 | Encoder M2 (FR) kênh A | EXTI8 + GPIO input both edges | Encoder #2 A | `firmware/include/board.h:44-49`; `firmware/src/main.c:270-275`; `docs/pinout.md:291` |
+| PB9 | Encoder M2 (FR) kênh B | EXTI9 + GPIO input both edges | Encoder #2 B | `firmware/include/board.h:44-49`; `firmware/src/main.c:277-281`; `docs/pinout.md:292` |
+| PB10 | Encoder M3 (RL) kênh A | EXTI10 + GPIO input both edges | Encoder #3 A | `firmware/include/board.h:51-56`; `firmware/src/main.c:257-262`; `docs/pinout.md:293` |
+| PB11 | Encoder M3 (RL) kênh B | EXTI11 + GPIO input both edges | Encoder #3 B | `firmware/include/board.h:51-56`; `firmware/src/main.c:264-268`; `docs/pinout.md:294` |
 | PC0 | RESERVED / NOT CONNECTED | Không cấu hình GPIO, không EXTI | Không nối | `firmware/include/board.h:97-102`; `firmware/src/main.c:283`; `docs/pinout.md:295`, `docs/pinout.md:313-318` |
 | PC13 | LED onboard, active low | GPIO output push-pull | LED trên board | `firmware/include/board.h:104-108`; `firmware/src/main.c:249-255`; `docs/pinout.md:296` |
 | PA13 | SWDIO | SWJ/SWD mặc định | ST-Link SWDIO | `firmware/include/board.h:110-111`; `firmware/src/main.c:247`; `docs/pinout.md:297` |
@@ -79,10 +79,10 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
 
 ### B.5. Cách đọc 4 encoder; remap chân; tắt JTAG
 
-- M1 (FL): TIM2_CH1/CH2 trên PA0/PA1; M3 (RL): TIM4_CH1/CH2 trên PB6/PB7: `firmware/include/board.h:36-41`, `firmware/include/board.h:50-55`; khởi tạo `encoder_init(... &htim2 ...)` và `encoder_init(... &htim4 ...)`: `firmware/src/control.c:162-173`.
-- Cả TIM2 và TIM4 dùng chung `MX_TIM_Encoder_Common()`: `Prescaler = 0`, `Period = 65535`, `EncoderMode = TIM_ENCODERMODE_TI12`, `IC1Polarity/IC2Polarity = TIM_ICPOLARITY_RISING`, `IC1Prescaler/IC2Prescaler = TIM_ICPSC_DIV1`, `IC1Filter = IC2Filter = 6`: `firmware/src/main.c:160-186`; `HAL_TIM_Encoder_Start(timer, TIM_CHANNEL_ALL)`: `firmware/src/encoder.c:70-75`.
-- M2 (FR): PB10 = EXTI10 (A), PB11 = EXTI11 (B); M4 (RR): PB8 = EXTI8 (A), PB9 = EXTI9 (B): `firmware/include/board.h:43-48`, `firmware/include/board.h:57-62`. Cả 4 chân được cấu hình `GPIO_MODE_IT_RISING_FALLING`, `GPIO_PULLUP`, `GPIO_SPEED_FREQ_HIGH`: `firmware/src/main.c:257-281`.
-- NVIC bật `EXTI9_5_IRQn` và `EXTI15_10_IRQn`, priority `1u`, subpriority `0u`: `firmware/src/main.c:288-294`; ISR gọi `control_encoder_isr(MOTOR_M4)` cho PB8/PB9 và `control_encoder_isr(MOTOR_M2)` cho PB10/PB11: `firmware/src/main.c:412-434`; `control_encoder_isr()` gọi `encoder_handle_edge()`: `firmware/src/control.c:443-448`.
+- M1 (FL): TIM2_CH1/CH2 trên PA0/PA1; M4 (RR): TIM4_CH1/CH2 trên PB6/PB7: `firmware/include/board.h:36-41`, `firmware/include/board.h:58-63`; khởi tạo `encoder_init(... &htim2 ...)` và `encoder_init(... &htim4 ...)`: `firmware/src/control.c:162-173`.
+- Cả TIM2 và TIM4 dùng chung `MX_TIM_Encoder_Common()`: `Prescaler = 0`, `Period = 65535`, `EncoderMode = TIM_ENCODERMODE_TI12`, `IC1Polarity/IC2Polarity = TIM_ICPOLARITY_RISING`, `IC1Prescaler/IC2Prescaler = TIM_ICPSC_DIV1`, `IC1Filter = IC2Filter = 15`: `firmware/src/main.c:160-186`; `HAL_TIM_Encoder_Start(timer, TIM_CHANNEL_ALL)`: `firmware/src/encoder.c:70-75`.
+- M2 (FR): PB8 = EXTI8 (A), PB9 = EXTI9 (B); M3 (RL): PB10 = EXTI10 (A), PB11 = EXTI11 (B): `firmware/include/board.h:44-49`, `firmware/include/board.h:51-56`. Cả 4 chân được cấu hình `GPIO_MODE_IT_RISING_FALLING`, `GPIO_PULLUP`, `GPIO_SPEED_FREQ_HIGH`: `firmware/src/main.c:257-281`.
+- NVIC bật `EXTI9_5_IRQn` (PB8/PB9 → M2) và `EXTI15_10_IRQn` (PB10/PB11 → M3), priority `1u`, subpriority `0u`: `firmware/src/main.c:288-294`; ISR gọi `control_encoder_isr(MOTOR_M2)` cho PB8/PB9 và `control_encoder_isr(MOTOR_M3)` cho PB10/PB11: `firmware/src/main.c:412-434`; `control_encoder_isr()` gọi `encoder_handle_edge()`: `firmware/src/control.c:443-448`.
 - Giải mã mềm dùng bảng 16 trạng thái `(prev_state << 2) | state`, cạnh không hợp lệ có giá trị `0` thì không cộng count: `firmware/src/encoder.c:5-13`, `firmware/src/encoder.c:80-100`.
 - Remap chân: **KHÔNG CÓ TRONG CODE**; code chỉ bật clock AFIO tại `HAL_MspInit()`: `firmware/src/main.c:307-311`, không có lệnh `__HAL_AFIO_REMAP_*`.
 - Tắt JTAG/full SWJ để giải phóng PA15/PB3/PB4: **KHÔNG CÓ TRONG CODE**. Code ghi chú PA13/PA14 giữ nguyên cấu hình SWJ mặc định sau reset: `firmware/include/board.h:14`, `firmware/src/main.c:247`.
@@ -93,22 +93,22 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
 - Bảng đấu dây ghi `EN (nếu có) | 5 V (qua 10 kΩ hoặc nối thẳng) — phải BẬT để motor chạy`: `docs/pinout.md:152-161`, cụ thể dòng `docs/pinout.md:158`.
 - Ghi chú tương thích BTS7960: `Chỉ cần đảm bảo module được cấp VCC 5 V và R_EN/L_EN = mức active (thường 5 V). Firmware không sinh tín hiệu Enable.`: `docs/pinout.md:172`; firmware README nhắc trạng thái lúc reset/boot phụ thuộc mạch kéo mức phần cứng: `firmware/README.md:148`.
 
-### B.7. Nối STM32 – ESP8266
+### B.7. Nối STM32 – USB-UART
 
 - STM32 dùng USART2, PA2 = TX, PA3 = RX, baudrate `UART_BAUDRATE = 230400u`, 8 data / no parity / 1 stop: `firmware/include/board.h:89-94`, `firmware/include/robot_config.h:80-84`, `firmware/src/main.c:226-237`.
-- ESP8266 dùng UART0 sau `Serial.swap()`: RX = GPIO13, TX = GPIO15, baud `LINK_BAUD = 230400`: `esp8266/src/main.cpp:11-18`, `esp8266/src/main.cpp:223-249`, `esp8266/src/main.cpp:871-877`.
-- Đấu nối: STM32 PA2 → ESP GPIO13, STM32 PA3 ← ESP GPIO15, GND chung: `docs/esp8266.md:48-60`, `docs/pinout.md:197-210`.
-- Giao tiếp theo dòng `\n`; ESP lỏng `\r` khi nhận TCP/UART: `esp8266/src/main.cpp:627-629`, `esp8266/src/main.cpp:968-972`; STM32 bỏ `\r` trong `protocol_process()`: `firmware/src/protocol.c:269-292`.
+- Đấu nối: STM32 PA2 (TX) → RX USB-UART, STM32 PA3 (RX) ← TX USB-UART, GND chung: `docs/pinout.md:253-262`.
+- Giao tiếp theo dòng `\n`; STM32 bỏ `\r` trong `protocol_process()`: `firmware/src/protocol.c:269-292`.
+- Kênh WiFi/ESP8266 không còn trong repo; host mặc định mở serial qua `--port` (`config.py` mặc định `COM9`): `host/robot_host/config.py:35`.
 
 ### B.8. File mô phỏng đấu dây và nguồn cấp
 
 - File mô phỏng đấu dây kèm phần mềm (Wokwi/Tinkercad/Proteus/Falstad hoặc tương đương): **KHÔNG CÓ TRONG CODE**. Repo có `--sim` nhưng đó là chế độ mô phỏng host/robot, không phải mô phỏng sơ đồ đấu dây: `README.md:67-82`.
 - Nguồn cấp được mô tả trong repo:
   - Pin Li-ion 5S 6,0 Ah, 18 V danh định / 21 V đầy, có BMS: `docs/pinout.md:5`; `P+ → cầu chì 15 A → bus pin`, `P- → điểm sao GND`: `docs/pinout.md:15-18`.
-  - Buck 20 A: 21 V → 12 V nuôi 4 driver; LM2596: 21 V → 5 V / 3 A nuôi Blue Pill, logic driver, encoder; buck 3,3 V: 5 V → 3,3 V / > 500 mA cho ESP8266: `docs/pinout.md:5-9`, `docs/pinout.md:22-32`.
+  - Buck 20 A: 21 V → 12 V nuôi 4 driver; LM2596: 21 V → 5 V / 3 A nuôi Blue Pill, logic driver, encoder; buck 3,3 V: 5 V → 3,3 V / > 500 mA cho logic 3,3 V: `docs/pinout.md:5-9`, `docs/pinout.md:22-32`.
   - Bus 12 V → VM 4 driver → 4 động cơ JGB37-520: `docs/pinout.md:148-161`.
   - Bus 5 V → Blue Pill 5V, driver VCC logic, 4 encoder VCC, input buck 3,3 V: `docs/pinout.md:181-191`.
-  - Bus 3,3 V hoặc NodeMCU VIN 5 V: `VIN (5 V) | Bus 5 V (khuyến nghị, qua regulator onboard)`, `3V3 | Chỉ dùng khi đã ngắt USB; không cấp đồng thời VIN và 3V3`: `docs/pinout.md:193-208`.
+  - Bus 3,3 V cấp logic 3,3 V và USB-UART: `docs/pinout.md:193-208`.
   - Encoder A/B 5 V phải qua cầu chia `10 kΩ / 20 kΩ` xuống STM32: `docs/pinout.md:212-237`.
 
 ## C. NGUYÊN LÝ ĐIỀU KHIỂN
@@ -121,21 +121,21 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
 - Với clock mặc định `64000000u`, docs ghi `ARR = 3199`; nếu build `72000000u` thì `ARR = 3599`, vẫn 20 kHz: `docs/pinout.md:303-306`, `firmware/README.md:20-27`.
 - `OCMode = TIM_OCMODE_PWM1`, xung ban đầu `Pulse = 0u`, polarity HIGH, MOE TIM1 được bật trong `motor_init()`: `firmware/src/main.c:146-157`, `firmware/src/main.c:211-222`, `firmware/src/motor.c:73-88`.
 - Duty tối đa: `MOTOR_DUTY_LIMIT = 1.0f`: `firmware/include/robot_config.h:58-64`; `write_duty()` kẹp `duty` trong `[-MOTOR_DUTY_LIMIT, +MOTOR_DUTY_LIMIT]`, `compare = (uint32_t)(magnitude * (float)PWM_TIM_ARR + 0.5f)` rồi kẹp `compare ≤ PWM_TIM_ARR`: `firmware/src/motor.c:43-53`.
-- Đổi chiều: `duty >= 0` → RPWM = compare, LPWM = 0; `duty < 0` → RPWM = 0, LPWM = compare: `firmware/src/motor.c:55-61`. `motor_set()` ghi rõ đổi chiều luôn đi qua duty 0, giữ `MOTOR_REVERSE_HOLD_MS = 5u` rồi tăng lại theo `MOTOR_SLEW_RATE_PER_SEC = 40.0f`: `firmware/src/motor.c:90-149`, `firmware/include/robot_config.h:58-64`.
-- Dừng: `motor_stop_all()` ghi cả RPWM/LPWM = 0: `firmware/src/motor.c:152-167`; `motor_brake_all()` ghi cả hai = `PWM_TIM_ARR`: `firmware/src/motor.c:169-180`.
+- Đổi chiều: `duty >= 0` → RPWM = compare, LPWM = 0; `duty < 0` → RPWM = 0, LPWM = compare: `firmware/src/motor.c:55-61`. `motor_set_at()` ghi rõ đổi chiều luôn đi qua duty 0, giữ `MOTOR_REVERSE_HOLD_MS = 5u` rồi tăng lại theo `MOTOR_SLEW_RATE_PER_SEC = 40.0f`: `firmware/src/motor.c:103-160`, `firmware/include/robot_config.h:58-64`.
+- Dừng: `motor_stop_all()` ghi cả RPWM/LPWM = 0: `firmware/src/motor.c:174-188`; `motor_brake_all()` ghi cả hai = `PWM_TIM_ARR`: `firmware/src/motor.c:191-203`.
 
 ### C.10. Tính RPM từ encoder
 
 - Công thức trong code: `enc->rpm = ((float)delta * 60.0f) / (enc->cpr * dt_sec)` khi `cpr > 0.0f && dt_sec > 0.0f`, ngược lại `0.0f`: `firmware/src/encoder.c:163-167`.
 - `delta`:
   - TIM2/TIM4: `delta = (int16_t)((uint16_t)current - (uint16_t)enc->last_count)`: `firmware/src/encoder.c:129-130`.
-  - EXTI M2/M4: `delta = current - enc->last_count`: `firmware/src/encoder.c:131-133`.
+  - EXTI M2/M3: `delta = current - enc->last_count`: `firmware/src/encoder.c:131-133`.
   - Đảo dấu nếu `enc->invert`: `firmware/src/encoder.c:135-137`.
 - `dt` là thời gian giữa các lần `control_step()`, được tính từ `HAL_GetTick()` trong vòng lặp chính: `firmware/src/main.c:64-70`; `encoder_sample_all(dt)` được gọi mỗi chu kỳ điều khiển: `firmware/src/control.c:315-327`.
 - Chu kỳ lấy mẫu: `ROBOT_CONTROL_PERIOD_MS = 10u`: `firmware/include/robot_config.h:25-32`; docs ghi chu kỳ đo `dt = 10 ms` và lấy cả 4 encoder trong cùng hàm: `docs/architecture.md:74-79`.
 - Lọc:
   - Phép tính RPM trong `encoder_sample_all()` **không có lọc trung bình/thông thấp**; nó dùng trực tiếp `delta` và `dt`: `firmware/src/encoder.c:163-167`.
-  - TIM2/TIM4 có bộ lọc đầu vào `IC1Filter = 6`, `IC2Filter = 6`: `firmware/src/main.c:172-180`; docs ghi EXTI không có bộ lọc số: `docs/architecture.md:90-92`.
+  - TIM2/TIM4 có bộ lọc đầu vào `IC1Filter = 15`, `IC2Filter = 15`: `firmware/src/main.c:172-184`; docs ghi EXTI không có bộ lọc số: `docs/architecture.md:90-92`.
   - Bộ lọc Present trong code nằm ở đạo hàm PID: `pid->d_filtered += PID_D_FILTER_ALPHA * (d_raw - pid->d_filtered)` với `PID_D_FILTER_ALPHA = 0.30f`: `firmware/src/pid.c:92-94`, `firmware/include/robot_config.h:66-78`.
 
 ### C.11. PID tốc độ
@@ -213,48 +213,46 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
 
 ### D.16. Cấu trúc chương trình và lưu đồ text
 
-- Host là entry point Python: `parse_args()` đọc CLI, `main()` tạo `RobotConfig`, chọn `SimulatedLink`/`TcpLink`/`SerialLink`, `link.start()`, rồi chạy `RobotGUI` hoặc `run_monitor()`: `host/main.py:27-67`, `host/main.py:114-172`.
+- Host là entry point Python: `parse_args()` đọc CLI, `main()` tạo `RobotConfig`, chọn `SimulatedLink`/`SerialLink`, `link.start()`, rồi chạy `RobotGUI` hoặc `run_monitor()`: `host/main.py:27-67`, `host/main.py:114-172`.
 - STM32 chạy firmware HAL đơn luồng: `HAL_Init()` → `SystemClock_Config()` → init GPIO/PWM/encoder/UART → `control_init()` → `protocol_init()` → bật EXTI → IWDG → `HAL_UART_Receive_IT()` → vòng lặp `while (1)`: `firmware/src/main.c:30-57`.
-- ESP8266 là bridge không làm logic điều khiển: WiFi STA, TCP server, UDP discovery, AUTH/whitelist, chuyển tiếp TCP↔UART0; comment đầu file ghi rõ “Không xử lý logic, chỉ bridge trong suốt”: `esp8266/src/main.cpp:1-18`; services khởi động ở `esp8266/src/main.cpp:688-703`; vòng lặp ở `esp8266/src/main.cpp:919-1006`.
+- Không còn bridge ESP8266/WiFi/TCP; host nói trực tiếp với STM32 qua USB-UART.
 - Chia module:
-  - STM32: parse/gửi dòng lệnh ở `firmware/src/protocol.c:138-233`, `firmware/src/protocol.c:239-384`; giám sát encoder/fault ở `firmware/src/control.c:189-239`; PID vòng tốc độ và ghi PWM ở `firmware/src/control.c:315-373`; tính RPM ở `firmware/src/encoder.c:163-167`; đổi chiều/giới hạn duty ở `firmware/src/motor.c:43-61`.
-  - Host: hàng đợi lệnh + an toàn + odometry ở `host/robot_host/link.py:27-57`, `host/robot_host/link.py:263-295`; serial/TCP/sim ở `host/robot_host/serial_link.py:21-28`, `host/robot_host/tcp_link.py:227-235`, `host/robot_host/sim_link.py:32-36`; GUI ở `host/robot_host/gui.py:64-68`.
+  - STM32: parse/gửi dòng lệnh ở `firmware/src/protocol.c:138-233`, `firmware/src/protocol.c:239-384`; giám sát encoder/fault ở `firmware/src/control.c:180-277`; PID vòng tốc độ và ghi PWM ở `firmware/src/control.c:355-443`; tính RPM ở `firmware/src/encoder.c:163-167`; đổi chiều/giới hạn duty ở `firmware/src/motor.c:43-61`.
+  - Host: hàng đợi lệnh + an toàn + odometry ở `host/robot_host/link.py:27-57`, `host/robot_host/link.py:263-295`; serial/sim ở `host/robot_host/serial_link.py:21-28`, `host/robot_host/sim_link.py:32-36`; GUI ở `host/robot_host/gui.py:64-68`.
 - Lưu đồ text theo code:
   1. Người dùng bấm nút/phím WASD/Q/E hoặc nhập RPM/PID → `RobotGUI` gọi `link.operator_set_*()` / `link.set_pid()` / `link.stop()`: `host/robot_host/gui.py:2046-2063`, `host/robot_host/gui.py:2128-2141`, `host/robot_host/gui.py:2302-2354`.
   2. `RobotLink._peek_command()` ưu tiên STOP/reset/PING rồi mới lệnh chuyển động; chế độ `velocity` được host tính động học nghịch thành `R,...`: `host/robot_host/link.py:263-295`.
-  3. Writer thread gửi lệnh theo `command_period_s = 1 / command_rate_hz`, mặc định `command_rate_hz = 50.0`: `host/robot_host/serial_link.py:78-96`, `host/robot_host/tcp_link.py:475-483`, `host/robot_host/config.py:38`, `host/robot_host/config.py:76-77`.
-  4. Serial đi thẳng USART2; TCP đi qua ESP8266, nơi dòng lệnh phải qua AUTH rồi whitelist trước khi `Serial.write()` xuống UART0: `esp8266/src/main.cpp:621-685`.
+  3. Writer thread gửi lệnh theo `command_period_s = 1 / command_rate_hz`, mặc định `command_rate_hz = 50.0`: `host/robot_host/serial_link.py:78-96`, `host/robot_host/config.py:38`, `host/robot_host/config.py:76-77`.
+  4. Serial đi thẳng USART2 qua USB-UART, không qua bridge trung gian.
   5. STM32 nhận byte qua `HAL_UART_RxCpltCallback()` → ring buffer → `protocol_process()` → `handle_line()` → `control_set_*()`: `firmware/src/main.c:380-385`, `firmware/src/protocol.c:255-300`, `firmware/src/protocol.c:138-233`.
-  6. Cứ 10 ms, `control_step(dt, enabled)` đọc encoder, giám sát feedback, chạy PID 4 bánh và ghi PWM: `firmware/src/main.c:64-71`, `firmware/src/control.c:315-373`.
-  7. Cứ 40 ms, STM32 gửi telemetry `T,...`; ESP chuyển tiếp dòng `T/V/F/PONG` lên TCP; host parse telemetry, cập nhật odometry, biểu đồ và GUI: `firmware/src/main.c:74-77`, `esp8266/src/main.cpp:989-999`, `host/robot_host/protocol.py:98-116`, `host/robot_host/link.py:237-243`.
+  6. Cứ 10 ms, `control_step(dt, enabled)` đọc encoder, giám sát feedback, chạy PID 4 bánh và ghi PWM: `firmware/src/main.c:64-71`, `firmware/src/control.c:355-443`.
+  7. Cứ 40 ms, STM32 gửi telemetry `T,...` qua USB-UART; host parse telemetry, cập nhật odometry, biểu đồ và GUI: `firmware/src/main.c:74-77`, `host/robot_host/protocol.py:98-116`, `host/robot_host/link.py:237-243`.
 
-### D.17. Định dạng gói lệnh GUI → ESP8266 → STM32 và telemetry ngược
+### D.17. Định dạng gói lệnh GUI → STM32 và telemetry ngược
 
 - Tất cả là giao thức text, kết thúc bằng `\n`; CRC/checksum: **KHÔNG CÓ TRONG CODE**: `host/robot_host/protocol.py:1-21`, `docs/uart_protocol.md:237-245`.
-- Chiều host → ESP8266 → STM32:
+- Chiều host → STM32 (USB-UART):
 
-| Lệnh | Định dạng | Host tạo | ESP lọc/forward | STM32 xử lý |
-|---|---|---|---|---|
-| AUTH TCP | `AUTH,<token>\n` | `host/robot_host/tcp_link.py:240-260` | `esp8266/src/main.cpp:585-599`, `esp8266/src/main.cpp:630-668` | không chuyển xuống UART; chỉ mở quyền TCP |
-| Vận tốc | `V,<vx>,<vy>,<omega>\n` | `host/robot_host/protocol.py:56-58` | whitelist `V,` tại `esp8266/src/main.cpp:601-619` | `firmware/src/protocol.c:206-213` → `control_set_velocity()` |
-| RPM 4 bánh | `R,<rpm1>,<rpm2>,<rpm3>,<rpm4>\n` | `host/robot_host/protocol.py:61-65` | whitelist `R,` tại `esp8266/src/main.cpp:601-619` | `firmware/src/protocol.c:215-222` → `control_set_wheel_rpm()` |
-| Dừng | `STOP\n` | `host/robot_host/protocol.py:68-70` | whitelist `STOP` tại `esp8266/src/main.cpp:603-606` | `firmware/src/protocol.c:143-147` → `control_stop()` |
-| Reset fault | `FRST\n` | `host/robot_host/protocol.py:73-75` | whitelist `FRST` tại `esp8266/src/main.cpp:603-606` | `firmware/src/protocol.c:149-162` |
-| Ping | `PING\n` | `host/robot_host/protocol.py:78-80` | whitelist `PING` tại `esp8266/src/main.cpp:603-606` | `firmware/src/protocol.c:164-168` → trả `PONG\n` |
-| PID online | `P,<1..4>,<kp>,<ki>,<kd>\n` | `host/robot_host/protocol.py:83-85` | whitelist `P,` tại `esp8266/src/main.cpp:603-606` | `firmware/src/protocol.c:170-180` → `control_set_pid()` |
-| Dead-zone | `D,<1..4>,<deadzone>\n` | `host/robot_host/protocol.py:88-90` | whitelist `D,` tại `esp8266/src/main.cpp:603-606` | `firmware/src/protocol.c:182-192` → `control_set_deadzone()` |
-| PWM tay | `M,<1..4>,<duty>\n` | `host/robot_host/protocol.py:93-95` | whitelist `M,` tại `esp8266/src/main.cpp:603-606` | `firmware/src/protocol.c:194-204` → `control_set_manual()` |
+| Lệnh | Định dạng | Host tạo | STM32 xử lý |
+|---|---|---|---|
+| Vận tốc | `V,<vx>,<vy>,<omega>\n` | `host/robot_host/protocol.py:56-58` | `firmware/src/protocol.c:206-213` → `control_set_velocity()` |
+| RPM 4 bánh | `R,<rpm1>,<rpm2>,<rpm3>,<rpm4>\n` | `host/robot_host/protocol.py:61-65` | `firmware/src/protocol.c:215-222` → `control_set_wheel_rpm()` |
+| Dừng | `STOP\n` | `host/robot_host/protocol.py:68-70` | `firmware/src/protocol.c:143-147` → `control_stop()` |
+| Reset fault | `FRST\n` | `host/robot_host/protocol.py:73-75` | `firmware/src/protocol.c:149-162` |
+| Ping | `PING\n` | `host/robot_host/protocol.py:78-80` | `firmware/src/protocol.c:164-168` → trả `PONG\n` |
+| PID online | `P,<1..4>,<kp>,<ki>,<kd>\n` | `host/robot_host/protocol.py:83-85` | `firmware/src/protocol.c:170-180` → `control_set_pid()` |
+| Dead-zone | `D,<1..4>,<deadzone>\n` | `host/robot_host/protocol.py:88-90` | `firmware/src/protocol.c:182-192` → `control_set_deadzone()` |
+| PWM tay | `M,<1..4>,<duty>\n` | `host/robot_host/protocol.py:93-95` | `firmware/src/protocol.c:194-204` → `control_set_manual()` |
 
 - Firmware còn nhận dạng cũ không có tiền tố: 3 số → vận tốc, 4 số → RPM: `firmware/src/protocol.c:224-231`; host hiện không dùng dạng này.
-- Parser bỏ `\r`, chia dòng tại `\n`, dòng quá dài bị bỏ đến hết dòng: `firmware/src/protocol.c:269-300`, `esp8266/src/main.cpp:627-629`, `esp8266/src/main.cpp:968-972`.
-- Chiều STM32 → ESP8266 → host:
+- Parser bỏ `\r`, chia dòng tại `\n`, dòng quá dài bị bỏ đến hết dòng: `firmware/src/protocol.c:269-300`.
+- Chiều STM32 → host (USB-UART):
   - Telemetry: `T,<t_ms>,<rpm_act_x10 x4>,<rpm_set_x10 x4>\n`; RPM nhân 10 thành số nguyên, đưa vào ring TX non-blocking: `firmware/src/protocol.c:423-442`; host chia 10 ở `host/robot_host/protocol.py:98-116`.
   - TX: `send_text()` xếp khung vào ring, `protocol_tx_pump()` đẩy tối đa 8 byte mỗi vòng 10 ms nên không chặn `control_step()`: `firmware/src/protocol.c:111-148`, `firmware/src/main.c:86`.
   - Sự kiện fault: `F,<code>,<mask>\n`, gửi khi latch đổi và lặp mỗi `FAULT_RESEND_MS = 1000u` khi fault còn active: `firmware/src/protocol.c:395-417`, `firmware/include/robot_config.h:32`; host parse ở `host/robot_host/protocol.py:119-136`.
   - Sự kiện tràn: `O,<rx_dropped>,<line_overflow>\n`, gửi khi bộ đếm đổi, tối đa 1 lần/giây: `firmware/src/protocol.c:363-385`; host parse ở `host/robot_host/protocol.py:151-168`, lưu ở `host/robot_host/link.py:403-407`.
   - Phản hồi reset: `FRST,ERR,NOFAULT\n` hoặc `FRST,ERR,UNSAFE\n`: `firmware/src/protocol.c:170-183`; host parse ở `host/robot_host/protocol.py:139-150`.
   - PING: `PONG\n`: `firmware/src/protocol.c:185-189`.
-  - ESP chỉ forward UART → TCP khi đã AUTH và dòng bắt đầu `T`, `V`, `F` hoặc `PONG`: `esp8266/src/main.cpp:989-999`.
 
 ### D.18. Cơ chế timeout tự dừng / watchdog
 
@@ -262,30 +260,26 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
 - Mọi lệnh hợp lệ đều gọi `mark_alive()` để cập nhật `last_rx_ms`: STOP/FRST/PING/P/D/M/V/R và dạng số không tiền tố: `firmware/src/protocol.c:143-231`.
 - Nếu `enabled = 0` hoặc có `feedback_fault`, `control_step()` gọi `halt_all()`; `halt_all()` tắt PWM, đưa target RPM về 0 và reset PID nhưng **không xóa cờ fault**: `firmware/src/control.c:131-142`, `firmware/src/control.c:338-341`.
 - IWDG: LSI 40 kHz / prescaler 64, reload `625u` → comment ghi timeout ~1 s; `HAL_IWDG_Refresh()` được gọi mỗi vòng lặp chính: `firmware/src/main.c:296-305`, `firmware/src/main.c:58-62`.
-- Fault encoder: nếu `|target_rpm| > 5.0` nhưng `|actual_rpm| < 0.5` hoặc tín hiệu A/B sai liên tục `ENCODER_NO_FEEDBACK_MS = 1000u`, firmware chốt `FAULT_ENCODER_FEEDBACK = 0x01`, ghi mask từng bánh và `halt_all()`: `firmware/src/control.c:189-239`, `firmware/include/robot_config.h:48-52`, `firmware/src/control.h:13-15`.
-- FRST chỉ được phép khi không manual, target RPM bằng 0, encoder health sẵn sàng và post-reset encoder sẵn sàng; sau reset có cửa sổ `POST_RESET_ARM_WINDOW_MS = 2000u`: `firmware/src/control.c:380-407`, `firmware/src/control.c:14-16`.
+- Fault encoder: nếu `|target_rpm| > 5.0` nhưng `|actual_rpm| < 0.5` hoặc tín hiệu A/B sai liên tục `ENCODER_NO_FEEDBACK_MS = 1000u`, firmware chốt `FAULT_ENCODER_FEEDBACK = 0x01`, ghi mask từng bánh và `halt_all()`: `firmware/src/control.c:180-277`, `firmware/include/robot_config.h:48-54`, `firmware/src/control.h:13-15`.
+- Runaway: bánh quay ngược target (`RUNAWAY_RPM_THRESHOLD = 60`, duty > 0.3) hoặc free-spin khi target = 0 (RPM > `RUNAWAY_ZERO_TARGET_RPM = 360`, duty < 0.05) liên tục `RUNAWAY_CONFIRM_MS = 1000u` → `FAULT_RUNAWAY`, `halt_all()`: `firmware/src/control.c:180-218`, `firmware/include/robot_config.h:56-60`.
+- `monitor_feedback()` được gọi **sau** gate `stop_latched`, nên khi STOP đang chốt thì runaway/feedback không kích hoạt thêm fault: `firmware/src/control.c:360-373`.
+- FRST chỉ được phép khi không manual, target RPM bằng 0, mọi bánh dưới `FAULT_RESET_STOPPED_RPM = 2.0`, và không có signal fault; **không** còn đòi xung encoder mới trong cửa sổ post-reset: `firmware/src/control.c:445-467`, `firmware/include/robot_config.h:61`.
 - Host cũng có safety latch riêng: `telemetry_timeout_s = 0.5`; telemetry cũ hơn 0,5 s hoặc chưa từng thấy thì vào `STALE_LATCHED`, tăng `operator_epoch`, clear target và xếp STOP: `host/robot_host/config.py:38-39`, `host/robot_host/link.py:162-180`, `host/robot_host/link.py:263-281`.
 - GUI dừng khi mất focus hoặc bị ẩn/thu nhỏ: `host/robot_host/gui.py:1993-2019`.
-- Kết nối TCP: client không có byte hai chiều trong `CLIENT_IDLE_TIMEOUT_MS = 10000u` thì ESP gỡ client; host reconnect backoff tăng từ `0.5` đến tối đa `4.0` giây: `esp8266/src/main.cpp:258-263`, `esp8266/src/main.cpp:943-950`, `host/robot_host/tcp_link.py:115-126`, `host/robot_host/tcp_link.py:358-363`. Serial reconnect chờ 1 s: `host/robot_host/serial_link.py:75-76`.
-- WiFi: timeout kết nối 15 s, retry mỗi 5 s; mất WiFi thì drop client TCP: `esp8266/src/main.cpp:239-240`, `esp8266/src/main.cpp:791-858`, `esp8266/src/main.cpp:827-835`.
+- Serial reconnect chờ 1 s; không còn timeout TCP/WiFi: `host/robot_host/serial_link.py:75-76`.
 
-### D.19. ESP8266: STA/AP, TCP/UDP/HTTP/WebSocket, địa chỉ/cổng
+### D.19. Kết nối host – STM32
 
-- Chế độ WiFi là STA, gọi `WiFi.mode(WIFI_STA)` và `WiFi.begin(WIFI_SSID, WIFI_PASSWORD)`: `esp8266/src/main.cpp:889-893`, `esp8266/src/main.cpp:791-803`; AP/SoftAP: **KHÔNG CÓ TRONG CODE**.
-- TCP server: `WiFiServer server(TCP_PORT)` với `TCP_PORT = 8080`; `server.begin()` + `setNoDelay(true)`: `esp8266/src/main.cpp:223-225`, `esp8266/src/main.cpp:254-255`, `esp8266/src/main.cpp:688-701`.
-- UDP discovery: `DISCOVERY_PORT = 8266`; nhận `ROBOT?` và trả `ROBOT!<ip>:8080\n`: `esp8266/src/main.cpp:225`, `esp8266/src/main.cpp:899-917`; host broadcast 3 lần tới `255.255.255.255:8266`: `host/robot_host/discovery.py:10-12`, `host/robot_host/discovery.py:31-58`.
-- mDNS: `MDNS.begin("robot")` và đăng ký service `robot`/`tcp`/`8080`: `esp8266/src/main.cpp:696-698`, `esp8266/src/main.cpp:924`.
-- HTTP/WebSocket/MQTT server: **KHÔNG CÓ TRONG CODE**; `setup()`/`loop()` chỉ khởi động WiFi, UDP discovery, mDNS và TCP server: `esp8266/src/main.cpp:863-894`, `esp8266/src/main.cpp:919-1006`.
-- Địa chỉ host mặc định `172.20.10.10:8080`, có thể đổi bằng `--tcp HOST[:PORT]`, `--discover`, hoặc ô địa chỉ + nút “Dò ESP”/“Kết nối lại” trên GUI: `host/main.py:31-42`, `host/main.py:98-133`, `host/robot_host/config.py:35-36`, `host/robot_host/gui.py:1166-1194`, `host/robot_host/gui.py:1228-1286`.
-- SSID/password lấy từ `esp8266/src/secrets.h`; file mẫu có `WIFI_SSID` và `WIFI_PASSWORD`: `esp8266/src/main.cpp:37`, `esp8266/src/secrets.example.h:4-5`, `docs/esp8266.md:21-23`.
-- Token điều khiển không lưu trong repo mà lấy từ env lúc build: `esp8266/platformio.ini:10-18`; script pre-build kiểm tra 1–122 ký tự `[A-Za-z0-9._~-]`: `esp8266/check_control_token.py:4-15`; build flag mặc định của source là rỗng nếu thiếu define: `esp8266/src/main.cpp:229-230`.
-- Env `nodemcuv2_debug_usb` bỏ `Serial.swap()`, đưa log ra USB UART0 GPIO1/GPIO3 và tạm ngắt bridge STM32: `esp8266/platformio.ini:27-33`, `docs/esp8266.md:38-44`.
+- Kênh duy nhất là USB-UART 3,3 V → USART2 (PA2/PA3) ở 230400 8N1: `firmware/include/board.h:89-94`, `firmware/include/robot_config.h:80-84`, `docs/pinout.md:253-262`.
+- Host chọn cổng bằng `--port COMx` hoặc `--port /dev/ttyUSBx`; CLI chỉ còn tùy chọn serial: `host/main.py:27-67`, `host/robot_host/config.py:35`.
+- Mọi thành phần bridge mạng (ESP8266/WiFi/TCP/UDP/mDNS/xác thực) đã bị xóa; không còn `esp8266/`, `tcp_link.py`, `discovery.py` hay `docs/esp8266.md`.
+- HTTP/WebSocket/MQTT: **KHÔNG CÓ TRONG CODE**.
 
 ### D.20. GUI: công nghệ, nút/chức năng, dữ liệu/log, chế độ mô phỏng
 
 - Công nghệ: Python + Tkinter/ttk; class `RobotGUI`, khung cửa sổ `1260x820`, tối thiểu `1120x720`, dùng `tk.Notebook`, `tk.Canvas`, `ttk.Combobox`, `ttk.Spinbox`: `host/robot_host/gui.py:7-10`, `host/robot_host/gui.py:64-68`, `host/robot_host/gui.py:138-147`, `host/robot_host/gui.py:1140-1153`.
-- Header: trạng thái kết nối, pin/độ tuổi telemetry, badge chế độ `VẬN TỐC`, badge transport `WIFI`/`SERIAL`/`MÔ PHỎNG`, nút `RESET FAULT`, `STOP`, đổi theme, `HỒ SƠ`: `host/robot_host/gui.py:344-452`, `host/robot_host/config.py:95-100`.
-- Kết nối: nhập host/port TCP, `Dò ESP`, `Kết nối lại`, hiển thị trạng thái/lỗi: `host/robot_host/gui.py:1155-1286`.
+- Header: trạng thái kết nối, pin/độ tuổi telemetry, badge chế độ `VẬN TỐC`, badge transport `SERIAL`/`MÔ PHỎNG`, nút `RESET FAULT`, `STOP`, đổi theme, `HỒ SƠ`: `host/robot_host/gui.py:344-452`, `host/robot_host/config.py:95-100`.
+- Kết nối: chọn cổng serial (COMx/`/dev/ttyUSBx`), `Kết nối lại`, hiển thị trạng thái/lỗi; không còn host/port TCP hay nút `Dò ESP`: `host/robot_host/gui.py:1155-1286`.
 - Điều khiển: slider tịnh tiến `0.05..max_linear_speed` và xoay `0.1..max_angular_speed`, preset `0.2/0.4/0.6`, pad 3x3, xoay trái/phải, nút STOP; phím `W/S` tiến/lùi, `A/D` ngang, `Q/E` xoay, `Space` STOP: `host/robot_host/gui.py:1288-1367`, `host/robot_host/gui.py:1390-1449`, `host/robot_host/gui.py:1960-2063`.
 - Odometry: hiện `x, y, θ`, quãng đường, đơn vị `(m cho x,y; deg cho θ)`, nút `Reset odometry`, card HOME `x0/y0/θ0` cùng `Đặt vị trí ban đầu`/`Đặt vị trí hiện tại làm HOME`/`Về HOME`: `host/robot_host/gui.py`.
 - 4 tab: `HIỆU CHUẨN`, `BẢN ĐỒ`, `XUNG`, `NHẬT KÝ`: `host/robot_host/gui.py:1140-1153`.
@@ -326,27 +320,20 @@ Thứ tự bánh trong code là M1=FL, M2=FR, M3=RL, M4=RR: `firmware/include/bo
         }
 ```
 
-2. Chốt ngắn vùng ghi PWM — `firmware/src/control.c:355-372`:
+2. Chốt ngắn từng lần ghi PWM — `firmware/src/control.c:420-441`:
 
 ```c
-    {
-        float outputs[MOTOR_COUNT];
-        uint32_t primask;
-
-        for (index = 0; index < MOTOR_COUNT; index++) {
-            outputs[index] = pid_update(&pids[index], target_rpm[index], actual_rpm[index], pid_dt);
+        {
+            uint32_t now_ms = HAL_GetTick();
+            for (index = 0u; index < MOTOR_COUNT; index++) {
+                uint32_t primask = __get_PRIMASK();
+                __disable_irq();
+                motor_set_at(index, outputs[index], now_ms);
+                if (primask == 0u) {
+                    __enable_irq();
+                }
+            }
         }
-
-        /* Chốt ngắn vùng ghi PWM để ISR encoder không làm gián đoạn. */
-        primask = __get_PRIMASK();
-        __disable_irq();
-        for (index = 0; index < MOTOR_COUNT; index++) {
-            motor_set(index, outputs[index]);
-        }
-        if (primask == 0u) {
-            __enable_irq();
-        }
-    }
 ```
 
 3. Telemetry RPM nhân 10, xếp vào TX ring — `firmware/src/protocol.c:423-442`:
@@ -384,23 +371,27 @@ void protocol_tx_pump(void)
 }
 ```
 
-5. ESP forward UART → TCP có điều kiện — `esp8266/src/main.cpp:989-1000`:
+5. Chốt cửa sổ kiểm tra tín hiệu encoder — `firmware/src/encoder.c:22-40`:
 
-```cpp
-            if (c == '\n') {
-                uint8_t forward = 0u;
-                if (tcp_authenticated && uart_line_len > 0u &&
-                    (uart_line[0] == 'T' || uart_line[0] == 'V' ||
-                     uart_line[0] == 'F' ||
-                     (uart_line_len >= 4u && memcmp(uart_line, "PONG", 4) == 0))) {
-                    forward = 1u;
-                }
-                if (forward) {
-                    tcp_queue_frame(uart_line, uart_line_len, true);
-                }
-                uart_line_len = 0u;
-                uart_line_overflow = 0u;
-            }
+```c
+static void close_signal_window(Encoder *enc, uint8_t bad_window)
+{
+    if (bad_window) {
+        if (enc->bad_windows < 0xFFu) {
+            enc->bad_windows++;
+        }
+        if (enc->bad_windows >= 2u) {
+            enc->signal_fault = 1u;
+        }
+    } else {
+        enc->bad_windows = 0u;
+        enc->signal_fault = 0u;
+    }
+    enc->seen_levels = 0u;
+    enc->transition_seen = 0u;
+    enc->bad_sample_seen = 0u;
+    enc->signal_window_ms = 0u;
+}
 ```
 
 6. Ưu tiên lệnh an toàn trong host — `host/robot_host/link.py:268-295`:
@@ -467,7 +458,7 @@ python3 tools/step_response.py --port /dev/ttyUSB0 --baud 230400 --wheel 1 --rpm
 - CSV được ghi với header `["t_ms", "rpm1", "rpm2", "rpm3", "rpm4", "sp1", "sp2", "sp3", "sp4"]`: `tools/step_response.py:128-135`.
 - Có thể truyền `--kp --ki --kd` để gửi lệnh `P,...` trước khi đo; nếu bỏ qua thì dùng gain hiện có trong firmware: `tools/step_response.py:64-66`, `tools/step_response.py:94-98`.
 - Quy trình an toàn/đo theo repo: kê bánh hoặc đặt robot an toàn, đặt `Ki = 0`, `Kd = 0`, gửi bước 100 RPM cho một bánh, mục tiêu overshoot < 10% và settling < 0.3 s: `docs/calibration.md:107-131`.
-- Nếu dùng TCP (`--tcp`), cần sửa code: `SocketPort` hiện chỉ `socket.create_connection()` rồi `sendall()` dữ liệu lệnh, **không gửi `AUTH,<token>`**: `tools/step_response.py:16-42`, `tools/step_response.py:79-82`. Thêm handshake giống `TcpLink._connect()` — gửi `AUTH,<token>\n`, đợi `AUTH,OK`, xử lý `AUTH,ERR`/timeout — trước khi gọi `format_rpm()`: `host/robot_host/tcp_link.py:236-284`.
+- Giao thức mạng cũ đã bị bỏ; script chỉ dùng serial trực tiếp qua `--port`: `tools/step_response.py:55-68`.
 - Cách không sửa code: dùng tab XUNG trong GUI với mặc định biên độ `100 RPM`, độ rộng `800 ms`, số xung `1`, rồi dùng `CSV telemetry` ở tab NHẬT KÝ để lưu toàn bộ quá trình: `host/robot_host/gui.py:1744-1754`, `host/robot_host/gui.py:1896-1898`, `host/robot_host/gui.py:2416-2446`.
 
 ### E.24. TODO / chưa hoàn thiện / hard-code chưa hiệu chỉnh
@@ -478,22 +469,18 @@ python3 tools/step_response.py --port /dev/ttyUSB0 --baud 230400 --wheel 1 --rpm
 - Chưa có file mô phỏng đấu dây; `--sim` chỉ là mô phỏng host: `README.md:67-82`, `host/robot_host/sim_link.py:1-18`.
 - Gain PID mặc định dùng chung cho 4 bánh, chưa có giá trị riêng từng bánh và chưa lưu flash: `firmware/include/robot_config.h:66-78`, `firmware/src/control.c:175-179`, `docs/architecture.md:146`, `docs/architecture.md:149`.
 - Hình học, CPR, RPM max, tốc độ GUI là hard-code cần đo thực tế: `firmware/include/robot_config.h:34-46`, `host/robot_host/config.py:22-41`, `docs/calibration.md:1-9`.
-- SSID/password nằm trong `esp8266/src/secrets.h` (ngoài repo); file mẫu là placeholder: `esp8266/src/secrets.example.h:4-5`, `docs/esp8266.md:21-25`. Token build lấy env, không nên lưu vào repo: `esp8266/platformio.ini:10-18`.
+- Không còn WiFi/SSID/mật khẩu trong repo: `esp8266/` và `docs/esp8266.md` đã bị xóa.
 - Không có CRC/checksum cho giao thức text; repo khuyến nghị nâng cấp framing có CRC nếu nhiễu: `docs/uart_protocol.md:237-244`.
-- PWM thủ công chỉ điều khiển một bánh tại một thời điểm, các bánh còn lại dừng: `firmware/src/control.c:345-353`, `docs/architecture.md:148`.
-- Encoder M2/M4 dùng EXTI, không có bộ lọc phần cứng như TIM2/TIM4; cần kiểm tra nhiễu ở tốc độ cao: `firmware/src/main.c:257-281`, `docs/architecture.md:143`.
-- `esp8266/check_control_token.py` được `esp8266/platformio.ini:13-18` gọi làm pre-script nhưng hiện là file chưa được git track; clone sạch có thể thiếu script này: `esp8266/check_control_token.py:1-15`.
-- Báo cáo này đối chiếu working tree hiện tại; `git status` cho thấy nhiều file repo đang modified/untracked, nên số dòng có thể khác HEAD nếu checkout lại phiên bản đã commit.
+- PWM thủ công chỉ điều khiển một bánh tại một thời điểm, các bánh còn lại dừng: `firmware/src/control.c:390-412`, `docs/architecture.md:148`.
+- Encoder M2/M3 dùng EXTI, không có bộ lọc phần cứng như TIM2/TIM4; cần kiểm tra nhiễu ở tốc độ cao: `firmware/src/main.c:257-281`, `docs/architecture.md:143`.
+- Báo cáo này đối chiếu cây đã commit (commit tài liệu cuối); chạy lại `pytest` được `282 passed` và `pio run -d firmware` SUCCESS.
 
 ## RỦI RO TỔNG HỢP
 
-- Không có E-STOP cắt nguồn:timeout/PWM=0 không thay thế ngắt công suất 12 V: `docs/uart_protocol.md:217-224`.
-- `AUTH` chỉ bảo vệ chiều TCP → UART. Ai có quyền kết nối serial/USART2 hoặc bypass ESP vẫn gửi lệnh trực tiếp được: `esp8266/src/main.cpp:621-685`, `firmware/src/protocol.c:138-233`.
-- `tools/step_response.py --tcp` đã được thêm AUTH `AUTH,<token>` + chờ `AUTH,OK` trước khi gửi lệnh: `tools/step_response.py:16-52`, `host/robot_host/tcp_link.py:241-285`.
-- ESP lọc UART → TCP nhận `T/V/F/PONG`; `F` đã bao gồm `FRST,ERR,NOFAULT` / `FRST,ERR,UNSAFE` từ STM32 nên host TCP vẫn thấy lý do reset fault; `esp8266/src/main.cpp:989-999`, `firmware/src/protocol.c:149-156`, `host/robot_host/protocol.py:139-150`.
-- ESP whitelist đã bỏ `stop`, `frst`, `ping` chữ thường; firmware chỉ khớp `STOP`, `FRST`, `PING` hoa, nên lệnh thường bị ESP từ chối thay vì forward rồi bị STM32 bỏ qua: `esp8266/src/main.cpp:603-605`, `firmware/src/protocol.c:143-167`.
+- Không có E-STOP cắt nguồn: time-out/PWM=0 không thay thế ngắt công suất 12 V: `docs/uart_protocol.md:217-224`.
+- Không còn lớp xác thực mạng: ai có quyền mở cổng serial/USART2 đều gửi lệnh trực tiếp được: `firmware/src/protocol.c:138-233`.
 - Giao thức text không CRC; nhiễu có thể tạo lệnh giả dù parser có kiểm tra NaN và khoảng `[-1e6, 1e6]`: `firmware/src/protocol.c:86-100`, `docs/uart_protocol.md:239`.
-- Fake telemetry/độ trễ WiFi có thể làm host tưởng robot còn sống; firmware vẫn tự dừng sau 500 ms không nhận lệnh, nhưng PID hiệu chuẩn qua WiFi có jitter 5–50 ms: `docs/uart_protocol.md:244-245`, `firmware/src/protocol.c:306-312`.
+- Firmware tự dừng sau 500 ms không nhận lệnh; USB-UART loại bỏ jitter WiFi 5–50 ms trước đây: `docs/uart_protocol.md:244-245`, `firmware/src/protocol.c:306-312`.
 - IWDG ~1 s reset MCU nếu loop treo, nhưng khi debug ST-Link dừng CPU >1 s cũng bị reset: `firmware/src/main.c:296-305`.
 - PA9/PA10 dùng chung LPWM M2/RPWM M4 và USART1 bootloader; nạp UART phải ngắt 12 V/rút dây LPWM M2/RPWM M4 để tránh driver hoạt động bất thường: `firmware/platformio.ini:18-23`, `docs/pinout.md:264-269`.
 - `tools/step_response.py` tính settle từ timestamp firmware đầu tiên và dùng ngưỡng 2%/1 RPM, khác GUI dùng tolerance 5%/1 RPM trong `analyze_step()`; kết quả hai nơi không trực tiếp so sánh được: `tools/step_response.py:153-179`, `host/robot_host/pulse.py:72-86`.
@@ -507,7 +494,7 @@ python3 tools/step_response.py --port /dev/ttyUSB0 --baud 230400 --wheel 1 --rpm
 - Bão hòa giữ hướng: `limit_velocity()` co tỉ lệ cả `(vx, vy)` khi vượt `v_max`, kẹp riêng `omega`: `host/robot_host/position.py:61-74`. Tốc độ tối thiểu chỉ nâng giá trị khác 0 và giữ dấu/hướng: `host/robot_host/position.py:77-93`. Slew giới hạn `a_max/alpha_max` và chặn `dt ≤ 0` hoặc `dt > 0.1 s`: `host/robot_host/position.py:105-125`.
 - Luật trong `update()`: lấy reference, tính `ex/ey/eθ`, xoay sai số, cộng feed-forward `reference.vx/vy/omega`, nhân gain P, clamp, min-speed, slew: `host/robot_host/position.py:430-518`. Feed-forward nằm ở `host/robot_host/position.py:482-484`.
 - Entry point quỹ đạo: `begin_goal()` (`host/robot_host/position.py:285`), `begin_line()` (`host/robot_host/position.py:296`), `begin_square()` (`host/robot_host/position.py:308`), `begin_circle()` (`host/robot_host/position.py:322`). `_PathTrajectory` và `_CircleTrajectory` tạo mốc thời gian/reference cho feed-forward: `host/robot_host/position.py:128-239`.
-- Tích hợp vào host: khởi tạo controller trong `RobotLink.__init__`: `host/robot_host/link.py:58-59`; telemetry gọi `_step_position_locked()` trong `RobotLink` và `TcpLink`: `host/robot_host/link.py:343-350`, `host/robot_host/tcp_link.py:80-94`;
+- Tích hợp vào host: khởi tạo controller trong `RobotLink.__init__`: `host/robot_host/link.py:58-59`; telemetry gọi `_step_position_locked()` trong `RobotLink`: `host/robot_host/link.py:343-350`;
  vòng ngoài chạy ở chế độ `velocity`, host tự gọi IK và gửi RPM như lệnh tay: `host/robot_host/link.py:219-245`, `host/robot_host/link.py:370-394`. Không thêm lệnh giao thức mới; firmware giữ nguyên (`firmware/src/protocol.c:129-233`).
 
 ### F.2. Tham số mặc định thực tế
@@ -545,8 +532,7 @@ python3 tools/step_response.py --port /dev/ttyUSB0 --baud 230400 --wheel 1 --rpm
 - Hủy từ GUI: Space/nút STOP gọi `_software_stop()` → `link.stop()`: `host/robot_host/gui.py:2331-2336`; mất focus nhận diện cả `position.active` dù lệnh vận tốc đang bằng 0: `host/robot_host/gui.py:2195-2207`; ẩn cửa sổ gọi `link.stop()`: `host/robot_host/gui.py:2209-2221`; latch an toàn chặn hướng đang giữ: `host/robot_host/gui.py:2190-2193`.
 - E-STOP vật lý/cắt nguồn: **KHÔNG CÓ TRONG CODE**; chỉ có STOP phần mềm như trên và timeout/stale của firmware: `docs/uart_protocol.md:217-224`, `host/robot_host/gui.py:607-610`.
 - Mất kết nối: `_set_connected(False, ...)` chỉ đổi trạng thái tại `host/robot_host/link.py:338-341`; khi telemetry quá hạn, `_refresh_safety_locked()` → `_enter_stale_latch_locked()` abort, clear target và đưa STOP vào hàng đợi (`host/robot_host/link.py:318-336`, `host/robot_host/link.py:278-286`), writer cũng ưu tiên STOP khi telemetry không tươi hoặc latch còn (`host/robot_host/link.py:370-380`).
-- Race: odometry, controller, target, mode, snapshot, writer peek/commit đều nằm sau cùng một `self._lock` của `RobotLink`: `host/robot_host/link.py:35`, `host/robot_host/link.py:335-349`, `host/robot_host/link.py:370-429`, `host/robot_host/link.py:431-465`
-; `TcpLink._apply_telemetry()` được gọi trong cùng lock: `host/robot_host/tcp_link.py:80-98`. GUI chỉ đọc snapshot copy: `host/robot_host/link.py:431-465`, `host/robot_host/gui.py:4144-4155`.
+- Race: odometry, controller, target, mode, snapshot, writer peek/commit đều nằm sau cùng một `self._lock` của `RobotLink`: `host/robot_host/link.py:35`, `host/robot_host/link.py:335-349`, `host/robot_host/link.py:370-429`, `host/robot_host/link.py:431-465`. GUI chỉ đọc snapshot copy: `host/robot_host/link.py:431-465`, `host/robot_host/gui.py:4144-4155`.
 
 ### F.4. GUI, CLI và CSV
 
@@ -576,7 +562,7 @@ Lệnh: `cd host && python3 -u main.py --sim --monitor --pos-suite`. Tất cả 
 | về HOME `(0, 0, 0°)` | `REACHED` | 0.002 | 2.0 | 1.58 | 27.3 | 0.000 |
 
 - Bài 90° kết thúc `0.5°`, xác nhận lỗi độ/radian A1 đã được sửa.
-- `python3 -m pytest -q` → `390 passed`; `pio run -d firmware` → SUCCESS, RAM `2080/20480` (10.2%), Flash `29276/65536` (44.7%).
+- `python3 -m pytest -q` → `282 passed`; `pio run -d firmware` → SUCCESS, RAM `2068/20480` (10.1%), Flash `29676/65536` (45.3%).
 - Vọt lố 27.3% của bài HOME là overshoot góc nhỏ quanh đích (dừng ở `2.0°`), không phải vọt vị trí; sai số vị trí cuối `0.002 m`.
 
 ### F.6. Hạn chế/rủi ro còn lại
@@ -608,7 +594,7 @@ Lệnh: `cd host && python3 -u main.py --sim --monitor --pos-suite`. Tất cả 
 | `eps_theta` | `2.0°` (`pos_eps_theta_deg`) | `host/robot_host/config.py:53`, gán tại `:89` |
 | `hold_time` | `0.3 s` (`pos_hold_time`) | `host/robot_host/config.py:54`, gán tại `:90` |
 | `timeout` | `20.0 s` (`pos_timeout`) | `host/robot_host/config.py:55`, gán tại `:91` |
-| nhịp chạy | `50 Hz` (`command_rate_hz`), chu kỳ `1/50 = 0.02 s` | `host/robot_host/config.py:39`, `host/robot_host/config.py:108-110`, vòng gửi lệnh `host/robot_host/tcp_link.py:476-484`; vòng vị trí chạy theo telemetry `host/robot_host/tcp_link.py:80-90` |
+| nhịp chạy | `50 Hz` (`command_rate_hz`), chu kỳ `1/50 = 0.02 s` | `host/robot_host/config.py:39`, `host/robot_host/config.py:108-110`, vòng gửi lệnh `host/robot_host/serial_link.py:78-96`; vòng vị trí chạy theo telemetry `host/robot_host/link.py:343-350` |
 | bán kính quỹ đạo tròn | `0.5 m` (`pos_circle_radius`) | `host/robot_host/config.py:56`, gán tại `:92` |
 | vận tốc quỹ đạo tròn | `0.2 m/s` (`pos_circle_speed`) | `host/robot_host/config.py:57`, gán tại `:93` |
 | kích thước hình vuông | `1.0 m` mỗi cạnh (`size=1.0`) | `host/robot_host/link.py:184-189`, `host/robot_host/position.py:308-320` |

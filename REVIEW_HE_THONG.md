@@ -1,9 +1,9 @@
 # REVIEW HỆ THỐNG – Robot-PID
 
-- **Ngày review:** 2026-12-02
+- **Ngày review:** 2026-12-06 (cập nhật sau commit `ff74bea`)
 - **Phạm vi:** firmware STM32 (`firmware/`), host Python (`host/`), tài liệu (`README.md`, `docs/`, `firmware/README.md`, `BAO_CAO_CODE.md`), kiểm thử (`host/tests/`).
-- **Baseline git:** nhánh `main`, commit `29b09da` + thay đổi chưa commit trong working tree.
-- **Kênh điều khiển thực tế:** USB-TTL (Windows COM9) → USART2 STM32, 230400 baud. ESP8266/WiFi/TCP **không** phải kênh chính.
+- **Baseline git:** nhánh `main`, commit `ff74bea`; commit tài liệu cuối cập nhật báo cáo này.
+- **Kênh điều khiển thực tế:** USB-TTL (Windows COMx) → USART2 STM32, 230400 baud. WiFi/ESP8266/TCP **đã bị xóa khỏi repo**.
 - **Nạp firmware thực tế:** ROM UART bootloader USART1 (PA9/PA10), 115200 baud, cùng mạch USB-TTL. ST-Link chỉ là dự phòng.
 - **Lưu ý bắt buộc:** `MOTOR_INVERT_MASK` và `ENCODER_INVERT_MASK` đang là `0x0` và **chưa được xác định trên robot thật** → review này **không đổi** hai cờ này (`firmware/include/board.h:29-30`).
 - **Nguyên tắc:** mọi kết luận có `file:line`; nếu không có trong code ghi rõ **KHÔNG CÓ TRONG CODE**; không suy đoán.
@@ -14,35 +14,36 @@
 
 | Hạng mục | Lệnh | Kết quả |
 |---|---|---|
-| Build firmware | `pio run -d firmware` | **SUCCESS**, RAM `2052/20480` (10.0%), Flash `28556/65536` (43.6%) |
-| Unit test host | `cd host && python3 -m pytest -q` | **341 passed** (sau khi thêm 1 test P0; trước là 340) |
-| Suite vị trí | `python3 -u main.py --sim --monitor --pos-suite` | **5/5 REACHED** (xem dưới) |
-| Đo lại suite | sau khi sửa P0 | goal(1,0,0°): 0.007 m / 0.3° / 3.14 s; goal(1,1,0°): 0.007 m / 0.4° / 3.14 s; goal(0,0,90°): 0.008 m / 0.7° / 4.23 s (**góc thực tế ~116° – xem P1-1**); square: 0.008 m / 0.3° / 8.76 s; circle: 0.008 m / 0.2° / 17.23 s, RMS 0.129 m |
+| Build firmware | `pio run -d firmware` | **SUCCESS**, RAM `2068/20480` (10.1%), Flash `29676/65536` (45.3%) |
+| Unit test host | `cd host && python3 -m pytest -q` | **282 passed** (sau khi bỏ test TCP/ESP và `test_native`) |
+| Suite vị trí | `python3 -u main.py --sim --monitor --pos-suite` | **6/6 REACHED** (xem `BAO_CAO_CODE.md` F.5) |
+| Đo lại suite | sau khi sửa A1/HOME | goal(1,0,0°): 0.008 m / 0.3° / 3.16 s; goal(1,1,0°): 0.008 m / 0.4° / 3.15 s; goal(0,0,90°): 0.008 m / 0.5° / 4.07 s; square: 0.007 m / 0.7° / 8.52 s; circle: 0.007 m / 0.4° / 17.22 s, RMS 0.129 m; HOME: 0.002 m / 2.0° / 1.58 s |
 
 > Trước khi sửa P0, lệnh `--sim --pos-suite` **treo im lặng**: không kịch bản nào bắt đầu, `pose` đứng yên, `pos=IDLE` vô hạn.
 
-### 0.1. Cập nhật sau review (2026-12-03)
+### 0.1. Cập nhật sau review (2026-12-06)
 
 | Hạng mục | Kết quả |
 |---|---|
-| Build firmware | **SUCCESS**, RAM `2080/20480` (10.2%), Flash `29276/65536` (44.7%) |
-| Unit test host | **390 passed** (`pytest`), `ruff` sạch |
+| Build firmware | **SUCCESS**, RAM `2068/20480` (10.1%), Flash `29676/65536` (45.3%) |
+| Unit test host | **282 passed** (`pytest`) |
 | Suite vị trí | **6/6 REACHED** (3 goal, square, circle, goal cuối) |
 
 Đã xử lý trong firmware:
+- Bỏ toàn bộ bridge ESP8266/WiFi/TCP; chỉ còn USB-UART serial.
+- Remap encoder: M1=TIM2 PA0/PA1, M2=EXTI8/9 PB8/PB9, M3=EXTI10/11 PB10/PB11, M4=TIM4 PB6/PB7 (`board.h`).
 - Manual mode vẫn giám sát encoder-feedback: duty ≥ `0.15` mà RPM≈0 trong 1 s → `FAULT_ENCODER_FEEDBACK` (`control.c`).
-- Boot thường gọi `arm_post_reset()`, không cho chạy trước khi có bằng chứng encoder (`control.c`).
+- Runaway: ngược target >60 RPM & duty >0.3, hoặc free-spin khi target=0 >360 RPM & duty <0.05, liên tục 1 s → `FAULT_RUNAWAY`; `monitor_feedback()` chạy sau gate STOP latch (`control.c`, `robot_config.h`).
+- FRST chỉ đòi không manual, target=0, RPM <2, và không có signal fault; không còn khóa theo cửa sổ arming sau reset (`control.c`).
 - TX UART non-blocking bằng ring buffer, `protocol_tx_pump()` tối đa 8 byte/vòng 10 ms; telemetry/fault không chặn `control_step()` (`protocol.c`, `main.c`).
 - Tràn RX/line được đếm và báo `O,<rx_dropped>,<line_overflow>` tối đa 1 lần/giây (`protocol.c`); host parse và đưa vào snapshot (`protocol.py`, `link.py`).
 - PID chặn NaN/Inf ở init/gain/deadzone/update (`pid.c`); harness test PID thật thay vì stub (`pid_main.c`).
-- Comment telemetry/TX cập nhật; `UART_TX_BYTE_TIMEOUT_MS` không còn dùng trong `protocol.c`.
 
 Đã xử lý trong host:
-- CSV vị trí ghi async ngoài `_lock`, snapshot dữ liệu tại lúc finish, giới hạn 20 000 mẫu (`position.py`, `link.py`, `tcp_link.py`).
+- CSV vị trí ghi async ngoài `_lock`, snapshot dữ liệu tại lúc finish, giới hạn 20 000 mẫu (`position.py`, `link.py`).
 - `_pending_lines` giới hạn 64 dòng (`link.py`); STOP serial không block GUI (`serial_link.py`).
-- `RobotConfig` validate số dương/hữu hạn và `__repr__` không lộ token (`config.py`).
+- `RobotConfig` validate số dương/hữu hạn và `__repr__` không lộ secret (`config.py`).
 - Thêm kiểm tra dấu qua CLI `--sign-check` và card GUI **KIỂM TRA DẤU** (`sign_check.py`, `main.py`, `gui.py`).
-- Comment giải thích đảo dấu trong `SimulatedLink` (`sim_link.py`).
 - Chặn NaN/Inf ở lệnh V/R/M/P/D, mục tiêu vị trí (goal/line/square/circle), đặt pose HOME, cập nhật odometry và `PositionController.update()`; GUI từ chối duty/PID/dead-zone không hữu hạn (`link.py`, `odometry.py`, `position.py`, `gui.py`).
 - `--sim` nâng `telemetry_timeout_s` tối thiểu 2 s để stall lập lịch của host/WSL không làm suite mô phỏng abort oan; kênh thật vẫn dùng 0,5 s (`main.py`).
 
@@ -81,15 +82,17 @@ Vẫn cần làm trên robot thật: xác định `MOTOR_INVERT_MASK`/`ENCODER_I
   - goal/shape đơn: `main.py:171-174`
 - `host/tests/test_position.py`: thêm test hồi quy `test_release_motion_latch_allows_position_suite_after_stop` (`test_position.py:363-372`).
 
-**Kiểm chứng:** pytest `341 passed`; `--sim --pos-suite` in đủ 5 dòng `REACHED` và `Đã chạy xong tất cả kịch bản.`
+**Kiểm chứng:** pytest `282 passed`; `--sim --pos-suite` in đủ `6/6 REACHED` và `Đã chạy xong tất cả kịch bản.`
 
-**Rủi ro còn lại:** `release_motion_latch()` là API công khai mở latch; hiện chỉ dùng ở monitor. GUI **không** dùng (xem P1-2).
+**Trạng thái:** đã sửa; GUI nay cũng gọi `release_motion_latch()` trước khi bắt đầu ba nút vị trí (xem P1-2).
 
 ---
 
 ## 3. P1 – ĐỀ XUẤT (chưa sửa)
 
-### P1-1. Góc đích nhập bằng **độ** nhưng controller dùng **radian** (không quy đổi)
+### P1-1. Góc đích nhập bằng **độ** nhưng controller dùng **radian** (không quy đổi) — **ĐÃ SỬA**
+
+> GUI và CLI nay dùng `math.radians()` ở biên nhập; test `test_gui_position_theta_degrees_is_converted_to_radians` và `test_position_suite_converts_heading_degrees_to_radians` xác nhận `θ=90°` ra đúng 90°. Phần dưới giữ làm mô tả lịch sử.
 
 - GUI ghi nhãn `θ_d (°)`: `host/robot_host/gui.py:1772`; đọc và truyền nguyên giá trị: `gui.py:1856-1859`.
 - CLI metavar `THETA_DEG`: `host/main.py:68`; suite truyền `90.0`: `main.py:135`; truyền nguyên vào link: `main.py:174-179`.
@@ -103,7 +106,9 @@ Vẫn cần làm trên robot thật: xác định `MOTOR_INVERT_MASK`/`ENCODER_I
 
 > Trong lúc chưa sửa: nếu muốn đặt 90°, phải truyền `1.5708` (radian) dù nhãn ghi độ.
 
-### P1-2. Tab VỊ TRÍ trên GUI bị chặn sau khi kết nối cho tới khi có lệnh chuyển động khác 0
+### P1-2. Tab VỊ TRÍ trên GUI bị chặn sau khi kết nối cho tới khi có lệnh chuyển động khác 0 — **ĐÃ SỬA**
+
+> Ba nút đi tới/hình vuông/đường tròn gọi `release_motion_latch()` trước start nếu link có helper; test `test_gui_position_buttons_release_motion_latch_first`. Phần dưới giữ làm mô tả lịch sử.
 
 - Latch khởi tạo bật: `host/robot_host/link.py:40-42`.
 - `start_position_goal` từ chối khi latch bật: `link.py:183-188`.
@@ -112,7 +117,7 @@ Vẫn cần làm trên robot thật: xác định `MOTOR_INVERT_MASK`/`ENCODER_I
 
 **Đề xuất:** coi việc bấm "Đi tới" là hành động operator hợp lệ và mở latch (hoặc gọi `release_motion_latch()` trước khi bắt đầu) – có test GUI.
 
-### P1-3. Bản đồ chân PWM trong tài liệu **sai** và cảnh báo nạp firmware nêu nhầm chân
+### P1-3. Bản đồ chân PWM trong tài liệu **sai** và cảnh báo nạp firmware nêu nhầm chân — **ĐÃ SỬA**
 
 Bản đồ thật (`firmware/include/board.h:64-86`, áp dụng `firmware/src/main.c:325-340`):
 
@@ -123,14 +128,14 @@ Bản đồ thật (`firmware/include/board.h:64-86`, áp dụng `firmware/src/m
 | M3 (RL) | PB0 (TIM3_CH3) | PB1 (TIM3_CH4) |
 | M4 (RR) | PA10 (TIM1_CH3) | PA11 (TIM1_CH4) |
 
-Tài liệu sai:
-- `docs/pinout.md:159-160`: `RPWM PA8/PA9/PA10/PA11 (TIM1_CH1–CH4)`, `LPWM PA6/PA7/PB0/PB1 (TIM3_CH1–CH4)`.
-- Bảng theo bánh sai: `docs/pinout.md:167-170`, `:279-286`.
-- `docs/architecture.md:111-112` cùng bản đồ sai.
-- `BAO_CAO_CODE.md:53-60` (và `:117`): PA9=RPWM M2, PA10=RPWM M3, … trái với `board.h`.
-- **Cảnh báo nạp:** `README.md:170` nói "rút dây RPWM2/RPWM3; PA9/PA10 dùng chung RPWM2/RPWM3". Thực tế **PA9 = LPWM M2, PA10 = RPWM M4** (`board.h:79-86`; chính xác ở `firmware/platformio.ini:22`).
+Đã sửa trong tài liệu (mô tả lịch sử lỗi cũ):
+- `docs/pinout.md:159-160` từng ghi `RPWM PA8/PA9/PA10/PA11`, `LPWM PA6/PA7/PB0/PB1`; nay đã sửa theo bảng trên.
+- Bảng theo bánh `docs/pinout.md:167-170`, `:279-286` đã khớp `board.h`.
+- `docs/architecture.md:111-112` đã khớp `board.h`.
+- `BAO_CAO_CODE.md` đã cập nhật PA9=LPWM M2, PA10=RPWM M4.
+- **Cảnh báo nạp:** `README.md` và `docs/pinout.md` nay ghi đúng **PA9 = LPWM M2, PA10 = RPWM M4** (`board.h:79-86`; `firmware/platformio.ini:22`).
 
-**Rủi ro:** khi nạp qua USART1, người dùng rút nhầm dây; khi đấu driver có thể nối nhầm RPWM/LPWM. Đề xuất sửa tài liệu theo `board.h`.
+**Trạng thái:** đã sửa; không còn rủi ro rút nhầm dây do tài liệu.
 
 ### P1-4. IWDG được feed vô điều kiện, không chứng minh vòng điều khiển còn sống
 
@@ -149,30 +154,29 @@ Tài liệu sai:
 
 **Đề xuất:** giữ nguyên hành vi phần mềm, nhưng checklist chạy thử phải yêu cầu công tắc nguồn 12 V độc lập; cân nhắc hạ `DRV_EN` khi latch.
 
-### P1-6. Thông tin nhạy cảm tồn tại cục bộ (không bị git track)
+### P1-6. Thông tin nhạy cảm tồn tại cục bộ (không bị git track) — **ĐÃ XỬ LÝ**
 
-- `esp8266/src/secrets.h` tồn tại và chứa `WIFI_SSID`/`WIFI_PASSWORD` thật (không in giá trị). File **không** tracked, đã ignore: `.gitignore:9`; bản mẫu chỉ có placeholder: `esp8266/src/secrets.example.h`.
-- Audit cục bộ báo token lộ trong build artifacts: `docs/audit/ROBOT_CONTROL_TOKEN_FORENSIC_AUDIT.md:9-13` (artifacts không tracked, ignore tại `.gitignore:8`).
-- Đường dẫn cá nhân trong `.venv/pyvenv.cfg:1` (không tracked, ignore `.gitignore:3`).
+- `esp8266/` (gồm `secrets.h`) và tài liệu audit bảo mật cũ đã bị xóa khỏi repo; không còn WiFi/SSID/mật khẩu.
+- Đường dẫn cá nhân trong `.venv/pyvenv.cfg:1` vẫn không tracked, ignore `.gitignore:3`.
 
-**Đề xuất:** tuyệt đối không `git add -f` các file trên; nên rotate token/WiFi nếu từng chia sẻ máy. Không sửa `esp8266/` theo yêu cầu.
+**Trạng thái:** không còn secret WiFi trong cây làm việc; không cần rotate thêm.
 
 ---
 
 ## 4. P2 – ĐỀ XUẤT
 
 **An toàn / firmware**
-- P2 – Giám sát encoder-feedback **bị tắt ở manual mode** (xoá bộ đếm rồi `return`): `firmware/src/control.c:230-236`. Manual chỉ còn bắt được runaway ngược dấu.
-- P2 – `signal_fault` chỉ bắt lỗi "có cạnh nhưng thiếu mức A/B", không bắt encoder chết hoàn toàn (không có cạnh); trường hợp chết được bắt gián tiếp qua "có lệnh nhưng RPM≈0": `firmware/src/encoder.c:143-155`, `control.c:247-251`.
-- P2 – `post_reset_arming` khởi tạo 0 sau boot thường → lệnh đầu có thể chạy trước khi có bằng chứng encoder: `firmware/src/control.c:39-49`, `:188-189`.
-- P2 – `FRST` trên robot đang đứng yên trả `UNSAFE` (đòi quay đủ 4 bánh trong 2 s): `control.c:431-461`. Đúng thiết kế nhưng cần hướng dẫn rõ.
-- P2 – Không giới hạn dòng; `MOTOR_DUTY_LIMIT=1.0` chỉ kẹp duty: `firmware/include/robot_config.h:69`.
-- P2 – `motor_brake_all()` (RPWM/LPWM=100%) không được gọi ở đâu: `firmware/src/motor.c:179-190`.
+- P2 – Manual mode nay vẫn kiểm tra no-feedback/signal fault khi có duty ≥0.15, nhưng free-spin chỉ áp dụng cho chế độ target RPM: `firmware/src/control.c:180-277`.
+- P2 – `signal_fault` chỉ bắt lỗi "có cạnh nhưng thiếu mức A/B", không bắt encoder chết hoàn toàn (không có cạnh); trường hợp chết được bắt gián tiếp qua "có lệnh nhưng RPM≈0": `firmware/src/encoder.c:143-155`, `control.c:247-262`.
+- P2 – `post_reset_arming` chỉ theo dõi cửa sổ hoạt động encoder, **không** khóa lệnh chuyển động hay FRST: `firmware/src/control.c:46-55`, `:353-357`.
+- P2 – `FRST` không còn trả `UNSAFE` chỉ vì robot đứng yên; chỉ chặn khi manual, target≠0, RPM ≥2 hoặc còn signal fault: `control.c:445-467`.
+- P2 – Không giới hạn dòng; `MOTOR_DUTY_LIMIT=1.0` chỉ kẹp duty: `firmware/include/robot_config.h:71`.
+- P2 – `motor_brake_all()` (RPWM/LPWM=100%) không được gọi ở đâu: `firmware/src/motor.c:191-203`.
 
 **Truyền thông**
 - P2 – Không có CRC/checksum; nhiễu lật bit trong số vẫn được chấp nhận: `firmware/src/protocol.c:49-100` (KHÔNG CÓ CRC trong `protocol.c`/`protocol.h`).
 - P2 – RX ring đầy thì **bỏ byte im lặng**; line buffer tràn thì bỏ cả dòng: `firmware/src/protocol.c:255-262`, `:279-298`.
-- P2 – TX blocking tới ~128 ms mỗi lần (1 ms/byte), chạy trước `control_step()` nên có thể trễ điều khiển: `firmware/src/protocol.c:107-127`, `:355-384`; `firmware/src/main.c:63-75`.
+- P2 – TX dùng ring buffer + `protocol_tx_pump()` tối đa 8 byte/vòng; nếu vòng chính chậm có thể tích byte nhưng không chặn `control_step()`: `firmware/src/protocol.c:111-148`, `firmware/src/main.c:63-86`.
 - P2 – `parse_telemetry` chỉ bắt `ValueError`; trường số khổng lồ gây `OverflowError` làm rơi reader/reconnect: `host/robot_host/protocol.py:111-115`.
 - P2 – Telemetry 40 ms = 25 Hz, nhưng nhiều nhãn ghi 50 Hz: `firmware/src/protocol.h:9`, `host/robot_host/protocol.py:12`, `host/robot_host/gui.py:1830`, `gui.py:2137`.
 
@@ -194,12 +198,11 @@ Tài liệu sai:
 - P3 – `firmware/README.md:87` ghi `ROBOT_TELEMETRY_PERIOD_MS 20u`; thực tế `40u` (`firmware/include/robot_config.h:30`).
 - P3 – `board.h:10` ghi RPWM=TIM1_CH1..4 / LPWM=TIM3_CH1..4, nhưng thực tế trộn TIM1/TIM3 theo bánh: `firmware/include/board.h:64-86`.
 - P3 – `firmware/README.md:150` nói R_EN/L_EN không do firmware điều khiển, nhưng firmware có và điều khiển `DRV_EN` PA5: `firmware/src/main.c:51`, `:260-264`.
-- P3 – `docs/esp8266.md:151` ghi telemetry ~50 lần/giây (thực tế 25 Hz).
-- P3 – Quick-start Windows ưu tiên TCP: `README.md:61-65`; mặc định host là serial: `host/robot_host/config.py:35`. `COM9` là **KHÔNG CÓ TRONG CODE** (người dùng truyền qua `--port`).
-- P3 – Sơ đồ kiến trúc xếp WiFi trước: `docs/architecture.md:13`.
+- P3 – Quick-start Windows nay dùng serial `--port COMx`; mặc định host là `COM9` trong `host/robot_host/config.py:35`.
+- P3 – Sơ đồ kiến trúc chỉ còn USB-UART → STM32, không còn WiFi: `docs/architecture.md:13`.
 - P3 – `docs/pinout.md:236` nhắc macro `ENCx_INVERT` **KHÔNG CÓ TRONG CODE**; thật là `ENCODER_INVERT_MASK` (`board.h:30`).
-- P3 – `BAO_CAO_CODE.md:468` nói script token "chưa được git track", nhưng `esp8266/check_control_token.py` đã tracked (`git ls-files`).
-- P3 – Đường dẫn tuyệt đối `D:\Robot-PID`: `README.md:62`, `docs/audit/ROBOT_CONTROL_TOKEN_FORENSIC_AUDIT.md:4`.
+- P3 – Không còn script WiFi; `esp8266/` đã bị xóa.
+- P3 – Đường dẫn tuyệt đối `D:\Robot-PID` và tài liệu audit cũ đã được bỏ khỏi tài liệu.
 - P3 – File rác không track, không ignore: `host/BluePill`, `host/python`, `host/sock.close()` (0 byte); `code_baocao.zip`; `.kilo/`.
 - P3 – **ĐÃ XỬ LÝ** Host thiếu guard hữu hạn (NaN/Inf) ở lệnh và odometry: `host/robot_host/link.py`, `odometry.py`, `position.py`, `gui.py`.
 - P3 – Firmware PID chặn `dt<=0` nhưng không chặn NaN: `firmware/src/pid.c:81-83`, `:92`; `control.c:381`.
@@ -212,15 +215,15 @@ Tài liệu sai:
 
 | # | Phạm vi | Kết quả chính |
 |---|---|---|
-| 1 | An toàn | STOP/latch/PWM=0 đúng (`control.c:134-145`, `motor.c:163-177`); boot phụ thuộc phần cứng (P1-5); IWDG feed vô điều kiện (P1-4); encoder-fault tắt ở manual (P2); không E-STOP (P2) |
-| 2 | Dấu & đơn vị | IK/FK khớp, odometry đúng dt (verified); **góc độ→radian thiếu quy đổi (P1-1)**; sim đảo dấu có chủ đích nhưng thiếu comment (P3) |
-| 3 | Thời gian & truyền thông | 10 ms / 40 ms; baud error −0.08% @64 MHz, +0.16% @72 MHz; không CRC (P2); buffer có giới hạn; TX blocking (P2) |
+| 1 | An toàn | STOP/latch/PWM=0 đúng (`control.c:134-145`, `motor.c:174-188`); boot phụ thuộc phần cứng (P1-5); IWDG feed vô điều kiện (P1-4); runaway + encoder-fault đã bật cả manual (P2); không E-STOP (P2) |
+| 2 | Dấu & đơn vị | IK/FK khớp, odometry đúng dt; **độ→radian đã sửa (P1-1)**; sim đảo dấu có comment (P3) |
+| 3 | Thời gian & truyền thông | 10 ms / 40 ms; baud error −0.08% @64 MHz, +0.16% @72 MHz; không CRC (P2); buffer có giới hạn; TX ring non-blocking (P2) |
 | 4 | Tràn/NaN/dt/parse | firmware và host đều chặn NaN/Inf; `OverflowError` telemetry đã xử lý (P2) |
-| 5 | Đồng thời host | Không có lock cycle; không gọi Tk từ thread khác (verified); STOP chậm ở `cancel_position` (P2); CSV dưới lock (P2) |
+| 5 | Đồng thời host | Không có lock cycle; không gọi Tk từ thread khác; STOP serial immediate (P2); CSV dưới lock (P2) |
 | 6 | Đồng bộ cấu hình | Hình học/CPR/RPM/baud khớp host↔firmware; nhãn 50 Hz sai (P2/P3); `counts_per_rev` host không dùng (P3) |
-| 7 | Chất lượng test | 341 pass; harness stub PID/encoder nên **không test PID thật** (P2); thiếu test timeout/IWDG thật, overflow, NaN (P3) |
-| 8 | Tài liệu cũ | Bản đồ PWM sai ở pinout/architecture/BAO_CAO; cảnh báo nạp sai chân (P1-3); telemetry 20/50 Hz (P2/P3); ESP/WiFi vẫn được đặt trước ở vài chỗ (P3) |
-| 9 | Bảo mật | Không có secret nào bị git track; secrets thật nằm ở file ignored (P1-6); đường dẫn cá nhân trong .venv ignored; docs lộ path `D:\Robot-PID` (P3) |
+| 7 | Chất lượng test | **282 pass**; harness test PID thật (`pid_main.c`); thiếu test timeout/IWDG thật, overflow (P3) |
+| 8 | Tài liệu cũ | Bản đồ PWM/encoder đã khớp `board.h` (P1-3); telemetry 20/50 Hz (P2/P3); WiFi/ESP đã xóa |
+| 9 | Bảo mật | Không có secret nào bị git track; `esp8266/` và audit cũ đã xóa (P1-6); đường dẫn cá nhân trong .venv ignored |
 
 ---
 
@@ -233,12 +236,13 @@ Tài liệu sai:
 - [ ] Có **công tắc/ngắt nguồn 12 V** độc lập, tay luôn với tới (phần mềm không cắt nguồn: `firmware/README.md:150`; không E-STOP: `board.h:99-105`).
 - [ ] USB-TTL 3.3 V: TX→PA10, RX→PA9 khi nạp; sau nạp BOOT0=0, reset.
 - [ ] Kiểm tra 4 driver BTS7960: VCC 5 V, R_EN/L_EN active; `DRV_EN` (PA5) được firmware kéo cao (`main.c:51`).
-- [ ] Xác nhận đấu RPWM/LPWM **theo code**, không theo `docs/pinout.md` (P1-3): M1 PA6/PA7, M2 PA8/PA9, M3 PB0/PB1, M4 PA10/PA11.
+- [ ] Xác nhận đấu RPWM/LPWM theo `board.h`/`docs/pinout.md`: M1 PA6/PA7, M2 PA8/PA9, M3 PB0/PB1, M4 PA10/PA11.
+- [ ] Encoder: M1 PA0/PA1, M2 PB8/PB9, M3 PB10/PB11, M4 PB6/PB7 (`board.h:36-63`).
 
 ### 7.2. Build & nạp
-- [ ] `pio run -d firmware` → SUCCESS (RAM 10.0%, Flash 43.6%).
+- [ ] `pio run -d firmware` → SUCCESS (RAM 10.1%, Flash 45.3%).
 - [ ] Nạp: `pio run -d firmware -t upload --upload-port COM9` (env mặc định `bluepill_uart`, 115200: `firmware/platformio.ini:30-33`).
-- [ ] **Ngắt 12 V động cơ và rút dây khỏi PA9/PA10 trước khi nạp** (PA9=LPWM M2, PA10=RPWM M4 — `platformio.ini:20-22`, không phải "RPWM2/RPWM3" như `README.md:170`).
+- [ ] **Ngắt 12 V động cơ và rút dây khỏi PA9/PA10 trước khi nạp** (PA9=LPWM M2, PA10=RPWM M4 — `platformio.ini:20-22`).
 - [ ] Sau nạp: BOOT0=0, reset; LED PC13 nhấp nháy (`board.h:110-111`).
 
 ### 7.3. Kết nối & telemetry
@@ -257,12 +261,12 @@ Tài liệu sai:
 - [ ] Gửi `R` nhỏ (ví dụ 20 RPM) cả 4 bánh; quan sát RPM thực bám setpoint, không dao động mạnh.
 - [ ] Gửi `R` 0; xác nhận dừng.
 - [ ] Thử ngắt dây encoder 1 bánh khi đang có lệnh >5 RPM: sau ~1 s phải có `F,1,<mask>` và PWM=0 (`control.c:238-272`).
-- [ ] `FRST`: trên robot đứng yên có thể trả `UNSAFE`; quay tay đủ 4 bánh trong 2 s rồi `FRST` lại (`control.c:431-461`).
+- [ ] `FRST` trên robot đứng yên (target=0, RPM <2, không signal fault) phải được chấp nhận (`control.c:445-467`).
 
 ### 7.6. Điều khiển vận tốc / vị trí (bánh vẫn kê)
-- [ ] GUI phím W/S/A/D/Q/E: kiểm tra đúng hướng (P1-2: nếu tab VỊ TRÍ báo không bắt được mục tiêu, gửi một lệnh vận tốc khác 0 trước để mở latch).
-- [ ] `--sim --pos-suite` (không cần phần cứng) phải in **5 REACHED** (đã kiểm chứng).
-- [ ] Trên thật: `python3 main.py --port COM9 --pos-goal 0.3 0 0` (nhỏ). **Lưu ý P1-1:** góc hiện được hiểu là **radian** dù nhãn độ; muốn 90° phải nhập `1.5708`.
+- [ ] GUI phím W/S/A/D/Q/E: kiểm tra đúng hướng; ba nút vị trí tự `release_motion_latch()` trước khi start.
+- [ ] `--sim --pos-suite` (không cần phần cứng) phải in **6 REACHED** (đã kiểm chứng).
+- [ ] Trên thật: `python3 main.py --port COM9 --pos-goal 0.3 0 90` (góc nhập theo độ).
 - [ ] Kiểm tra STOP giữa chừng dừng ngay; Space / nút STOP hoạt động.
 
 ### 7.7. Ghi log & đối chiếu
@@ -270,6 +274,6 @@ Tài liệu sai:
 - [ ] Đối chiếu kết quả với `THONG_SO_BAO_CAO.md` trước khi kết luận đạt.
 
 ### 7.8. Việc cần làm trước khi chạy thật dài
-- [ ] Sửa P1-1 (độ→radian) và P1-3 (tài liệu chân) trước khi tin vào kết quả heading.
+- [ ] P1-1 (độ→radian) và P1-3 (tài liệu chân) đã sửa; chỉ cần xác nhận lại trên robot.
 - [ ] Cân nhắc P1-4 (IWDG) và P1-5 (cắt nguồn) cho an toàn.
-- [ ] Không commit `esp8266/src/secrets.h` hay build artifacts (P1-6).
+- [ ] Không commit build artifacts; repo không còn secret WiFi (P1-6).
