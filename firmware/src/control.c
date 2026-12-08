@@ -22,6 +22,7 @@ static float actual_rpm[MOTOR_COUNT];
 static uint32_t no_feedback_ms[MOTOR_COUNT];
 static uint32_t signal_fault_ms[MOTOR_COUNT];
 static uint32_t runaway_ms[MOTOR_COUNT];
+static uint32_t zero_target_ms[MOTOR_COUNT];
 static uint32_t encoder_activity_ms[MOTOR_COUNT];
 static uint32_t post_reset_activity_ms[MOTOR_COUNT];
 static uint8_t encoder_recovery_samples[MOTOR_COUNT];
@@ -125,6 +126,7 @@ static void halt_all(void)
     motor_driver_enable(0u);
     for (index = 0u; index < MOTOR_COUNT; index++) {
         target_rpm[index] = 0.0f;
+        zero_target_ms[index] = 0u;
         pid_reset(&pids[index], actual_rpm[index]);
     }
 }
@@ -140,6 +142,7 @@ static void clear_feedback_state(void)
         no_feedback_ms[index] = 0u;
         signal_fault_ms[index] = 0u;
         runaway_ms[index] = 0u;
+        zero_target_ms[index] = 0u;
         encoder_clear_signal_fault((MotorId)index);
     }
 }
@@ -205,7 +208,22 @@ static void monitor_feedback(float dt)
                         fabsf(rpm) > RUNAWAY_RPM_THRESHOLD &&
                         fabsf(duty) > RUNAWAY_DUTY_THRESHOLD &&
                         (rpm * target_rpm[index]) < 0.0f) ? 1u : 0u;
+
+            /* Đếm thời gian target = 0 liên tục; không tính free-spin trong
+             * khoảng coast-down để bánh đang giảm tốc không bị báo lỗi oan. */
+            if (target_rpm[index] == 0.0f) {
+                uint32_t cap = (uint32_t)RUNAWAY_COASTDOWN_MS + (uint32_t)RUNAWAY_CONFIRM_MS;
+                if (zero_target_ms[index] < cap) {
+                    zero_target_ms[index] += step_ms;
+                    if (zero_target_ms[index] > cap) {
+                        zero_target_ms[index] = cap;
+                    }
+                }
+            } else {
+                zero_target_ms[index] = 0u;
+            }
             free_spin = (target_rpm[index] == 0.0f &&
+                         zero_target_ms[index] >= (uint32_t)RUNAWAY_COASTDOWN_MS &&
                          fabsf(duty) < 0.05f &&
                          fabsf(rpm) > RUNAWAY_ZERO_TARGET_RPM) ? 1u : 0u;
         }

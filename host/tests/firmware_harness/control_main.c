@@ -305,6 +305,55 @@ int main(void)
     CHECK(control_get_fault_wheel_mask() == 0x01u);
     CHECK(assert_targets_zero() == 0u);
 
+    /* (a) Coast-down sau lệnh 0: 333 RPM giảm dần trong 600 ms không báo RUNAWAY. */
+    control_init();
+    clear_stubs();
+    arm_encoder_evidence();
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        target[i] = 100.0f;
+    }
+    control_set_wheel_rpm(target);
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        stub_rpm[i] = 333.0f;
+        stub_delta[i] = 1;
+    }
+    run_steps(1u, 1u);
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        target[i] = 0.0f;
+    }
+    control_set_wheel_rpm(target);
+    for (i = 0u; i < 60u; i++) {
+        uint8_t wheel;
+        float scale = 1.0f - ((float)(i + 1u) / 60.0f);
+        for (wheel = 0u; wheel < MOTOR_COUNT; wheel++) {
+            stub_rpm[wheel] = 333.0f * scale;
+        }
+        run_steps(1u, 1u);
+    }
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        stub_rpm[i] = 0.0f;
+    }
+    run_steps(120u, 1u);
+    CHECK(control_get_fault_code() == FAULT_NONE);
+
+    /* (b) Target 0 nhưng bánh vẫn quay -330 RPM: chốt sau coast-down + confirm. */
+    control_init();
+    clear_stubs();
+    arm_encoder_evidence();
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        target[i] = 100.0f;
+    }
+    control_set_wheel_rpm(target);
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        stub_rpm[i] = -330.0f;
+        target[i] = 0.0f;
+    }
+    control_set_wheel_rpm(target);
+    run_steps(185u, 1u);
+    CHECK(control_get_fault_code() == FAULT_RUNAWAY);
+    CHECK(control_get_fault_wheel_mask() == 0x0Fu);
+    CHECK(assert_targets_zero() == 0u);
+
     control_init();
     clear_stubs();
     arm_encoder_evidence();

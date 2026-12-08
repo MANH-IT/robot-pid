@@ -72,6 +72,14 @@ def test_encoder_invert_mask_matches_bench_test():
     assert _has_define(BOARD, "ENCODER_INVERT_MASK", "0x0Fu")
 
 
+# Test free-spin khi target = 0 chỉ chốt sau coast-down, không báo oan khi dừng
+def test_runaway_zero_target_waits_for_coastdown():
+    assert _has_define(CONFIG, "RUNAWAY_COASTDOWN_MS", "800u")
+    assert _has_define(CONFIG, "RUNAWAY_ZERO_TARGET_RPM", "80.0f")
+    assert "zero_target_ms" in CONTROL
+    assert "RUNAWAY_COASTDOWN_MS" in CONTROL
+
+
 # Test encoder M2/M3 dùng EXTI cả hai kênh; M1/M4 dùng timer encoder
 def test_software_encoders_use_both_channels():
     assert MAIN.count("GPIO_MODE_IT_RISING_FALLING") >= 4

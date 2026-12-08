@@ -147,7 +147,7 @@ Kiểm tra: 15 A > 9,4 A đỉnh và ≤ ampacity 14 AWG (15 A); dòng định m
 
 ### 4.2 Bus 12 V → driver cầu H → động cơ
 
-Firmware điều khiển mỗi bánh bằng **RPWM + LPWM** (8 kênh) — tương thích trực tiếp BTS7960. M1/M3 dùng TIM3, M2/M4 dùng TIM1, đều 20 kHz; dừng = cả hai = 0; `motor_brake_all()` = cả hai 100% (phanh tích cực, **không được gọi** bởi STOP/timeout/fault). Đổi chiều luôn đưa duty về 0 trong 5 ms rồi tăng lại theo slew rate; duty bị kẹp bởi `MOTOR_DUTY_LIMIT`. Firmware điều khiển **DRV_EN (PA5, active high)**: kéo thấp khi STOP chốt/timeout/fault và kéo cao lại khi chốt được mở hợp lệ. Các chân R_EN/L_EN riêng của từng module BTS7960 vẫn phải nối cố định mức active (thường 5 V). Khi MCU reset/boot hoặc mất nguồn logic, cần điện trở kéo mức phần cứng và phải đo mức thực tế trước khi vận hành.
+Firmware điều khiển mỗi bánh bằng **RPWM + LPWM** (8 kênh) — tương thích trực tiếp BTS7960. M1/M3 dùng TIM3, M2/M4 dùng TIM1, đều 20 kHz; dừng = cả hai = 0; `motor_brake_all()` = cả hai 100% (phanh tích cực, **không được gọi** bởi STOP/timeout/fault). Đổi chiều luôn đưa duty về 0 trong 5 ms rồi tăng lại theo slew rate; duty bị kẹp bởi `MOTOR_DUTY_LIMIT`. Firmware điều khiển **DRV_EN (PA5, active high)**: kéo thấp khi STOP chốt/timeout/fault và kéo cao lại khi chốt được mở hợp lệ. DRV_EN nối chung tới R_EN và L_EN của cả 4 module BTS7960 (firmware không điều khiển riêng từng module). Khi MCU reset/boot hoặc mất nguồn logic, cần điện trở kéo mức phần cứng và phải đo mức thực tế trước khi vận hành.
 
 | Driver | Nối |
 |---|---|
@@ -155,8 +155,7 @@ Firmware điều khiển mỗi bánh bằng **RPWM + LPWM** (8 kênh) — tươn
 | GND (power) | Power GND (điểm sao) |
 | VCC (logic) | 5 V logic (nếu module yêu cầu) |
 | GND (logic) | Logic GND |
-| EN (nếu có) | 5 V (qua 10 kΩ hoặc nối thẳng) — **phải BẬT** để motor chạy |
-| DRV_EN chung (nếu dùng) | PA5, active high; firmware kéo thấp khi STOP/timeout/fault |
+| R_EN/L_EN cả 4 module | DRV_EN PA5, active high; firmware kéo thấp khi STOP/timeout/fault |
 | RPWM M1/M2/M3/M4 | PA6 / PA8 / PB0 / PA10 (TIM3_CH1, TIM1_CH1, TIM3_CH3, TIM1_CH3) |
 | LPWM M1/M2/M3/M4 | PA7 / PA9 / PB1 / PA11 (TIM3_CH2, TIM1_CH2, TIM3_CH4, TIM1_CH4) |
 | M+ / M− | Hai cực động cơ |
@@ -170,7 +169,7 @@ Bảng ghép bánh và encoder:
 | 3 – RL (sau-trái) | PB0 (TIM3_CH3) | PB1 (TIM3_CH4) | PB10 (EXTI10) | PB11 (EXTI11) |
 | 4 – RR (sau-phải) | PA10 (TIM1_CH3) | PA11 (TIM1_CH4) | PB6 (TIM4_CH1) | PB7 (TIM4_CH2) |
 
-> **Tương thích BTS7960:** firmware đã phù hợp với module BTS7960 RPWM/LPWM — không cần đổi firmware. Chỉ cần đảm bảo module được cấp VCC 5 V và R_EN/L_EN = mức active (thường 5 V). Firmware chỉ điều khiển enable chung DRV_EN/PA5, không điều khiển riêng R_EN/L_EN của từng module.
+> **Tương thích BTS7960:** firmware đã phù hợp với module BTS7960 RPWM/LPWM — không cần đổi firmware. Chỉ cần đảm bảo module được cấp VCC 5 V và R_EN/L_EN của cả 4 module nối chung vào DRV_EN/PA5. Firmware điều khiển enable chung, không điều khiển riêng từng module.
 
 Lưu ý mức logic:
 

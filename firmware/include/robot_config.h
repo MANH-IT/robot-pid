@@ -56,8 +56,10 @@
 #define RUNAWAY_CONFIRM_MS          1000u
 #define RUNAWAY_RPM_THRESHOLD       60.0f
 #define RUNAWAY_DUTY_THRESHOLD      0.3f
-/* Phải > MAX_WHEEL_RPM để coast-down hợp lệ sau khi dừng không bị coi là free-spin. */
-#define RUNAWAY_ZERO_TARGET_RPM     360.0f
+/* Lệnh target = 0 nhưng bánh vẫn quay nhanh: chờ coast-down trước khi tính lỗi,
+ * rồi yêu cầu quay > 80 RPM liên tục trong RUNAWAY_CONFIRM_MS mới chốt. */
+#define RUNAWAY_COASTDOWN_MS        800u
+#define RUNAWAY_ZERO_TARGET_RPM     80.0f
 #define FAULT_RESET_STOPPED_RPM     2.0f
 
 /* Đảo chiều nếu cần (sau khi test thực tế) */
