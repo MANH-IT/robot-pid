@@ -76,8 +76,14 @@ DIRECTION_KEYS = {
 # Mã phím ảo Windows (VK_*) của W/S/A/D/Q/E: không đổi theo bộ gõ (Unikey/EVKey
 # kiểu Telex biến W thành "ư" nên keysym/char có thể không còn là "w").
 WINDOWS_VK_DIRECTIONS = {87: "forward", 83: "back", 65: "left", 68: "right", 81: "ccw", 69: "cw"}
-# Ký tự bộ gõ tiếng Việt có thể sinh ra khi giữ phím W (Telex: w -> ư).
-IME_DIRECTION_CHARS = {"ư": "forward", "Ư": "forward"}
+# Ký tự bộ gõ tiếng Việt (Telex) sinh ra khi GIỮ phím lái: w -> ư, aa -> â,
+# dd -> đ, ee -> ê. Coi như chính phím đó để không bị dừng giữa chừng.
+IME_DIRECTION_CHARS = {
+    "ư": "forward", "Ư": "forward",
+    "â": "left", "Â": "left",
+    "đ": "right", "Đ": "right",
+    "ê": "cw", "Ê": "cw",
+}
 
 
 # Chờ (ms) trước khi coi một lần thả phím lái là thật (lọc thả/nhấn giả khi giữ phím).
@@ -4643,9 +4649,9 @@ class RobotGUI(object):
                     "%s — code=%d mask=0x%02X. Kiểm tra dây/chạy lồng rồi RESET FAULT."
                     % (name, code, mask)
                 )
-            elif stopped:
-                self._set_banner("ĐÃ DỪNG — chờ lệnh chuyển động mới; STOP được gửi lặp lại.")
             else:
+                # Trạng thái "đã dừng" là bình thường: chỉ hiện ở tiêu đề (ĐÃ DỪNG),
+                # không bật banner cảnh báo (banner chỉ dành cho sự cố thật).
                 self._set_banner(None)
 
             if self._last_connected is not None:

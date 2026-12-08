@@ -362,7 +362,8 @@ def test_tick_shows_stopped_state_when_stop_is_latched():
     RobotGUI._tick(gui)
 
     assert gui.status_var.value == "ĐÃ DỪNG"
-    assert "ĐÃ DỪNG" in banners[-1]
+    # Đã dừng là trạng thái bình thường: chỉ hiện ở tiêu đề, không bật banner cảnh báo.
+    assert banners[-1] is None
 
 
 def test_tick_does_not_reschedule_when_closed_or_root_destroyed():
@@ -705,3 +706,24 @@ def test_ime_char_press_cancels_pending_w_release():
     gui.root.fire()
     assert gui.directions == {"forward"}
     assert stops == []
+
+
+
+def test_telex_double_letters_keep_direction():
+    """Giữ A/D/E dưới Telex sinh 'â'/'đ'/'ê' -> vẫn là cùng hướng, không dừng."""
+    gui = SimpleNamespace()
+    for char, direction in (("â", "left"), ("Â", "left"), ("đ", "right"), ("Đ", "right"),
+                            ("ê", "cw"), ("Ê", "cw"), ("ư", "forward")):
+        assert RobotGUI._direction_for(gui, _key_event("??", char, 231)) == direction
+
+
+def test_held_a_and_d_with_telex_do_not_stop():
+    for key, ime_char, direction in (("a", "â", "left"), ("d", "đ", "right"), ("e", "ê", "cw")):
+        gui, _velocities, stops = _debounce_gui()
+        RobotGUI._on_key_press(gui, _event(key, key))
+        for _ in range(3):
+            RobotGUI._on_key_release(gui, _event(key, key))
+            RobotGUI._on_key_press(gui, SimpleNamespace(keysym="??", char=ime_char, keycode=231, widget=None))
+        gui.root.fire()
+        assert gui.directions == {direction}
+        assert stops == []
