@@ -74,6 +74,9 @@ DIRECTION_KEYS = {
 }
 
 
+# Chờ (ms) trước khi coi một lần thả phím lái là thật (lọc thả/nhấn giả khi giữ phím).
+KEY_RELEASE_DEBOUNCE_MS = 80
+
 # Chiều rộng cố định (px) của cột trái và cột tab bên phải (màn hình >= 1600 px;
 # màn hình nhỏ hơn dùng bộ giá trị gọn hơn, xem _side_column_widths()).
 LEFT_COLUMN_WIDTH = 300
@@ -2437,14 +2440,49 @@ class RobotGUI(object):
             return
         direction = self._direction_for(event)
         if direction:
+            # Lần "thả" giả (do tự lặp phím / bộ gõ tiếng Việt) đi kèm lần nhấn lại
+            # ngay sau: hủy lệnh thả đang chờ, robot chạy liên tục.
+            pending = getattr(self, "_key_release_pending", {})
+            after_id = pending.pop(direction, None)
+            if after_id is not None:
+                try:
+                    self.root.after_cancel(after_id)
+                except (AttributeError, tk.TclError):
+                    pass
+                return
             RobotGUI._press(self, direction)
 
     def _on_key_release(self, event):
-        """Xử lý phím thả: cập nhật directions"""
+        """Xử lý phím thả: chờ KEY_RELEASE_DEBOUNCE_MS rồi mới dừng hướng đó.
+
+        Trên Windows, khi giữ phím đôi khi nhận được cặp KeyRelease/KeyPress giả
+        ở giữa (tự lặp phím, Unikey/EVKey). Nếu dừng ngay, setpoint rơi về 0 rồi
+        lên lại (robot giật). Nhấn lại trong thời gian chờ thì lệnh thả bị hủy.
+        STOP / Space / mất focus vẫn dừng tức thì (không qua đây).
+        """
         if RobotGUI._is_text_input_event(event):
             return
         direction = self._direction_for(event)
-        if direction:
+        if not direction:
+            return
+        pending = getattr(self, "_key_release_pending", None)
+        if pending is None:
+            pending = {}
+            self._key_release_pending = pending
+        if direction in pending:
+            return
+        root = getattr(self, "root", None)
+        if root is None:
+            RobotGUI._release(self, direction)
+            return
+
+        def _do_release(name=direction):
+            pending.pop(name, None)
+            RobotGUI._release(self, name)
+
+        try:
+            pending[direction] = root.after(KEY_RELEASE_DEBOUNCE_MS, _do_release)
+        except tk.TclError:
             RobotGUI._release(self, direction)
 
     def _press(self, name):

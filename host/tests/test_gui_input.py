@@ -606,3 +606,71 @@ def test_gui_sign_check_cancel_stops_motor():
     assert gui._sign_check_active is False
     assert stopped == [True]
     assert RobotGUI._sign_check_cancel(gui, "STOP") is False
+
+
+class _FakeRoot(object):
+    """root.after giả: lưu callback, chạy khi gọi fire()."""
+
+    def __init__(self):
+        self.jobs = {}
+        self.next_id = 0
+
+    def after(self, _ms, callback):
+        self.next_id += 1
+        job = "after#%d" % self.next_id
+        self.jobs[job] = callback
+        return job
+
+    def after_cancel(self, job):
+        self.jobs.pop(job, None)
+
+    def fire(self):
+        jobs, self.jobs = self.jobs, {}
+        for callback in jobs.values():
+            callback()
+
+
+def _debounce_gui():
+    velocities = []
+    stops = []
+    link = SimpleNamespace(
+        operator_set_velocity=lambda vx, vy, omega: velocities.append((vx, vy, omega)),
+        stop=lambda **kwargs: stops.append(True),
+    )
+    gui = SimpleNamespace(
+        directions=set(),
+        _held_directions=set(),
+        _blocked_directions=set(),
+        speed_var=SimpleNamespace(get=lambda: 0.4),
+        turn_var=SimpleNamespace(get=lambda: 0.0),
+        link=link,
+        root=_FakeRoot(),
+        _pulse_stop=lambda **kwargs: None,
+    )
+    gui._direction_for = lambda event: RobotGUI._direction_for(gui, event)
+    gui._recompute = RobotGUI._recompute.__get__(gui, RobotGUI)
+    return gui, velocities, stops
+
+
+def test_spurious_release_while_holding_key_does_not_stop_robot():
+    """Windows/Unikey: giữ W sinh cặp thả/nhấn giả -> robot không được giật về 0."""
+    gui, velocities, stops = _debounce_gui()
+    RobotGUI._on_key_press(gui, _event("w", "w"))
+    assert velocities[-1] == (0.4, 0.0, 0.0)
+    for _ in range(5):
+        RobotGUI._on_key_release(gui, _event("w", "w"))
+        RobotGUI._on_key_press(gui, _event("w", "w"))
+    gui.root.fire()
+    assert gui.directions == {"forward"}
+    assert all(v == (0.4, 0.0, 0.0) for v in velocities)
+    assert stops == []
+
+
+def test_real_release_stops_after_debounce():
+    gui, velocities, _stops = _debounce_gui()
+    RobotGUI._on_key_press(gui, _event("w", "w"))
+    RobotGUI._on_key_release(gui, _event("w", "w"))
+    assert gui.directions == {"forward"}  # còn đang chờ lọc
+    gui.root.fire()
+    assert gui.directions == set()
+    assert velocities[-1] == (0.0, 0.0, 0.0)
