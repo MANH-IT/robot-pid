@@ -53,6 +53,7 @@ class RobotConfig(object):
         pos_csv_dir="",
         pos_sync=True,
         pos_sync_profile="trapezoid",
+        sync_ramp_rpm_per_s=600.0,
     ):
         self.wheel_radius_m = float(wheel_radius_m)
         self.wheelbase_m = float(wheelbase_m)
@@ -87,10 +88,12 @@ class RobotConfig(object):
         self.pos_csv_dir = str(pos_csv_dir)
         self.pos_sync = bool(pos_sync)
         self.pos_sync_profile = str(pos_sync_profile)
+        self.sync_ramp_rpm_per_s = float(sync_ramp_rpm_per_s)
         self._validate()
 
     def _validate(self):
         positive = (
+            "sync_ramp_rpm_per_s",
             "wheel_radius_m",
             "wheelbase_m",
             "track_width_m",
@@ -233,6 +236,7 @@ class RobotConfig(object):
             pos_csv_dir=self.pos_csv_dir,
             pos_sync=self.pos_sync,
             pos_sync_profile=self.pos_sync_profile,
+            sync_ramp_rpm_per_s=self.sync_ramp_rpm_per_s,
         )
 
     def __repr__(self):

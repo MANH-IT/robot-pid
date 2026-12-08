@@ -133,8 +133,17 @@ def format_position_metrics(metrics):
     ) % metrics
 
 
-def _position_suite():
-    return [
+def _sync_trial(sync):
+    def start(link):
+        link.config.pos_sync = bool(sync)
+        link.set_odometry_pose(0.0, 0.0, 0.0)
+        return link.start_position_goal(0.5, 0.3, math.radians(90.0))
+
+    return start
+
+
+def _position_suite(sim=False):
+    suite = [
         ("đi tới (1, 0, 0°)", lambda link: link.start_position_goal(1.0, 0.0, 0.0)),
         ("đi tới (1, 1, 0°)", lambda link: link.start_position_goal(1.0, 1.0, 0.0)),
         ("đi tới (0, 0, 90°)", lambda link: link.start_position_goal(0.0, 0.0, math.radians(90.0))),
@@ -142,12 +151,101 @@ def _position_suite():
         ("đường tròn r=0.5 m", lambda link: link.start_position_circle()),
         ("về HOME (0, 0, 0°)", lambda link: link.start_position_goal(0.0, 0.0, 0.0)),
     ]
+    if sim:
+        suite.extend(
+            [
+                (
+                    "đồng bộ CŨ: (0,0,0) -> (0.5, 0.3, 90°)",
+                    _sync_trial(False),
+                ),
+                (
+                    "đồng bộ THỜI GIAN: (0,0,0) -> (0.5, 0.3, 90°)",
+                    _sync_trial(True),
+                ),
+            ]
+        )
+    return suite
+
+
+def _wait_until_stopped(link, timeout=3.0, threshold=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        telemetry = link.snapshot().get("telemetry")
+        if telemetry is not None and max(abs(value) for value in telemetry.rpm_actual) < threshold:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _drive_trial(link, targets, label, duration=2.0):
+    link.stop()
+    _wait_until_stopped(link)
+    link.release_motion_latch()
+    link.operator_set_rpm(*targets)
+    started = time.monotonic()
+    samples = []
+    while time.monotonic() - started < duration:
+        telemetry = link.snapshot().get("telemetry")
+        if telemetry is not None:
+            samples.append(
+                (
+                    time.monotonic() - started,
+                    list(telemetry.rpm_actual),
+                    list(telemetry.rpm_setpoint),
+                )
+            )
+        time.sleep(0.02)
+    link.stop()
+    if not samples:
+        print("[SIM] %s: không có telemetry" % label)
+        return
+    lines = []
+    for wheel, target in enumerate(targets):
+        magnitude = abs(float(target))
+        values = [(t, actual[wheel]) for t, actual, _setpoint in samples]
+        rise = None
+        if magnitude > 0.0:
+            threshold = 0.9 * magnitude
+            for stamp, value in values:
+                if abs(value) >= threshold:
+                    rise = stamp
+                    break
+        final = [value for stamp, value in values if stamp >= duration - 0.4]
+        final_rpm = sum(final) / len(final) if final else 0.0
+        peak = max((abs(value) for _stamp, value in values), default=0.0)
+        overshoot = 0.0 if magnitude <= 0.0 else max(0.0, (peak - magnitude) / magnitude * 100.0)
+        lines.append(
+            "B%d đặt %+.0f, rise90 %s, xác lập %+.1f, vọt lố %.1f%%"
+            % (
+                wheel + 1,
+                magnitude,
+                ("%.2f s" % rise) if rise is not None else "--",
+                final_rpm,
+                overshoot,
+            )
+        )
+    print("[SIM] %s" % label)
+    for line in lines:
+        print("[SIM]   " + line)
+
+
+def _run_simulation_trials(link):
+    print("[SIM] Bài bậc tốc độ 0 -> 100/200/300 RPM (tắt ramp mô phỏng)")
+    saved_ramp = link.config.sync_ramp_rpm_per_s
+    link.config.sync_ramp_rpm_per_s = 1.0e9
+    try:
+        for target in (100.0, 200.0, 300.0):
+            _drive_trial(link, (target, target, target, target), "bậc %.0f RPM" % target)
+    finally:
+        link.config.sync_ramp_rpm_per_s = saved_ramp
+    print("[SIM] Bài ramp đồng bộ 0 -> (100, 300, 100, 300) RPM")
+    _drive_trial(link, (100.0, 300.0, 100.0, 300.0), "ramp 100/300/100/300")
 
 
 def run_monitor(link, args=None):
     link.stop()
     print("Monitor telemetry. Ctrl+C để thoát.")
-    suite = _position_suite() if args is not None and args.pos_suite else None
+    suite = _position_suite(args.sim) if args is not None and args.pos_suite else None
     suite_index = 0
     suite_started = False
     single_started = False
@@ -175,6 +273,8 @@ def run_monitor(link, args=None):
                         suite_index += 1
                 elif suite_index >= len(suite) and not suite_started:
                     print("[VỊ TRÍ] Đã chạy xong tất cả kịch bản.")
+                    if args is not None and args.sim:
+                        _run_simulation_trials(link)
                     return
             elif args is not None and not single_started:
                 started = False

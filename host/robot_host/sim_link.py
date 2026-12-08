@@ -26,6 +26,7 @@ class SimulatedLink(RobotLink):
         self.noise_rpm = float(noise_rpm)
         self.random = random.Random(seed)
         self._rpm = [0.0, 0.0, 0.0, 0.0]
+        self._ramp_rpm = [0.0, 0.0, 0.0, 0.0]
         self._t_ms = 0.0
         self._thread = None
 
@@ -52,6 +53,22 @@ class SimulatedLink(RobotLink):
         # với kinematics/odometry và quy ước dấu mới của robot thật.
         return inverse_kinematics(velocity[0], velocity[1], velocity[2], self.config)
 
+    def _ramp_targets(self, targets, dt):
+        """Ramp đồng bộ giống firmware: giữ tỉ lệ 4 bánh, cùng tới đích."""
+        if self._mode == "manual":
+            return list(targets)
+        max_delta = max(
+            (abs(targets[i] - self._ramp_rpm[i]) for i in range(4)),
+            default=0.0,
+        )
+        step = self.config.sync_ramp_rpm_per_s * dt
+        if step >= max_delta:
+            return list(targets)
+        return [
+            self._ramp_rpm[i] + (targets[i] - self._ramp_rpm[i]) / max_delta * step
+            for i in range(4)
+        ]
+
     def _loop(self):
         dt = 0.01
         emit_period = 0.04
@@ -62,8 +79,9 @@ class SimulatedLink(RobotLink):
 
         while not self._stop_event.is_set():
             targets = self._target_rpms()
+            self._ramp_rpm = self._ramp_targets(targets, dt)
             for index in range(4):
-                target = targets[index]
+                target = self._ramp_rpm[index]
                 if abs(target) < deadzone_rpm and abs(self._rpm[index]) < deadzone_rpm:
                     target = 0.0
                 self._rpm[index] += (target - self._rpm[index]) * alpha
@@ -80,7 +98,7 @@ class SimulatedLink(RobotLink):
             next_emit -= dt
             if next_emit <= 0.0:
                 next_emit = emit_period
-                telemetry = Telemetry(int(self._t_ms), list(self._rpm), targets)
+                telemetry = Telemetry(int(self._t_ms), list(self._rpm), list(self._ramp_rpm))
                 self._update_telemetry(telemetry)
 
             next_tick += dt

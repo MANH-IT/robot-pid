@@ -227,3 +227,20 @@ def test_rotated_map_grid_draws_both_screen_axes():
     ]
     assert horizontals
     assert verticals
+
+
+def test_simulated_sync_ramp_keeps_ratio_and_reaches_target():
+    from robot_host.config import RobotConfig
+    from robot_host.sim_link import SimulatedLink
+
+    config = RobotConfig(sync_ramp_rpm_per_s=600.0)
+    link = SimulatedLink(config)
+
+    first = link._ramp_targets([100.0, 300.0, 100.0, 300.0], 0.01)
+    assert first == pytest.approx([2.0, 6.0, 2.0, 6.0], abs=1e-6)
+
+    link._ramp_rpm = list(first)
+    for _ in range(50):
+        link._ramp_rpm = link._ramp_targets([100.0, 300.0, 100.0, 300.0], 0.01)
+    assert link._ramp_rpm == pytest.approx([100.0, 300.0, 100.0, 300.0], abs=1e-3)
+    link.close()

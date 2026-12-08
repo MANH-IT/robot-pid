@@ -1,5 +1,6 @@
 import math
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -246,3 +247,35 @@ def test_parse_args_accepts_position_sync_options():
     assert args.pos_unsync is True
     assert config.pos_sync is False
     assert config.pos_sync_profile == "linear"
+
+
+def test_position_suite_sim_adds_old_and_sync_trials():
+    base = main._position_suite(False)
+    sim = main._position_suite(True)
+
+    assert len(sim) == len(base) + 2
+    assert "CŨ" in sim[-2][0]
+    assert "THỜI GIAN" in sim[-1][0]
+
+
+def test_sync_trial_sets_mode_and_starts_from_origin():
+    calls = []
+
+    class _Link(object):
+        def __init__(self):
+            self.config = SimpleNamespace(pos_sync=True)
+
+        def set_odometry_pose(self, *args):
+            calls.append(("pose", args))
+            return True
+
+        def start_position_goal(self, *args):
+            calls.append(("goal", args))
+            return True
+
+    link = _Link()
+    assert main._sync_trial(False)(link) is True
+    assert link.config.pos_sync is False
+    assert calls[0] == ("pose", (0.0, 0.0, 0.0))
+    assert calls[1][0] == "goal"
+    assert calls[1][1] == (0.5, 0.3, math.radians(90.0))
