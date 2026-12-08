@@ -68,8 +68,8 @@ def test_board_pinmap():
 
 # Test dấu encoder sau lần chạy thật: cả 4 bánh đảo encoder, không đảo motor
 def test_encoder_invert_mask_matches_bench_test():
-    assert _has_define(BOARD, "MOTOR_INVERT_MASK", "0x0u")
-    assert _has_define(BOARD, "ENCODER_INVERT_MASK", "0x0Fu")
+    assert _has_define(BOARD, "MOTOR_INVERT_MASK", "0x0Cu")
+    assert _has_define(BOARD, "ENCODER_INVERT_MASK", "0x03u")
 
 
 # Test free-spin khi target = 0 chỉ chốt sau coast-down, không báo oan khi dừng

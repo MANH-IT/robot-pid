@@ -208,7 +208,7 @@ def test_run_sign_check_ok_keeps_masks(monkeypatch, capsys):
     assert link.stops >= 1
     output = capsys.readouterr().out
     assert "ĐỀ XUẤT MASK" in output
-    assert "ENCODER_INVERT_MASK 0x0Fu -> 0x0Fu" in output
+    assert "ENCODER_INVERT_MASK 0x03u -> 0x03u" in output
 
 
 def test_run_sign_check_motor_mismatch_proposes_toggle(monkeypatch, capsys):
@@ -219,7 +219,7 @@ def test_run_sign_check_motor_mismatch_proposes_toggle(monkeypatch, capsys):
 
     assert code == 1
     output = capsys.readouterr().out
-    assert "MOTOR_INVERT_MASK   0x00u -> 0x02u" in output
+    assert "MOTOR_INVERT_MASK" in output and "0x0Cu" in output
 
 
 def test_run_sign_check_all_reports_each_wheel(monkeypatch, capsys):

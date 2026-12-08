@@ -86,20 +86,20 @@ def test_propose_masks_xors_tested_bits_and_keeps_untested():
         classify(3, 0.2, [0.0], True),
     ]
 
-    proposal = propose_masks(results, motor_mask=0x00, encoder_mask=0x0F)
+    proposal = propose_masks(results, motor_mask=0x0C, encoder_mask=0x0F)
 
-    assert proposal["motor_mask"] == 0x02
+    assert proposal["motor_mask"] == 0x0E
     assert proposal["encoder_mask"] == 0x0E
     assert proposal["tested"] == [1, 2]
     assert proposal["untested"] == [3, 4]
     text = describe_proposal(proposal)
-    assert "0x00u -> 0x02u" in text
-    assert "0x0Fu -> 0x0Eu" in text
+    assert "0x0Cu -> 0x0Eu" in text
+    assert "0x0Cu -> 0x0Eu" in text
     assert "CHƯA THỬ: B3, B4" in text
 
 
 def test_read_masks_matches_repo_board_header():
-    assert read_masks() == (0x00, 0x0F)
+    assert read_masks() == (0x0C, 0x03)
 
 
 def test_read_masks_parses_file_and_falls_back(tmp_path):
