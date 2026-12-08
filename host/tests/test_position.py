@@ -148,10 +148,18 @@ def test_position_csv_has_required_columns(tmp_path):
         "rpm3_actual",
         "rpm4_actual",
         "state",
-        "t_x",
-        "t_y",
-        "t_theta",
-        "dt_sync",
+        "t_x_plan",
+        "t_y_plan",
+        "t_theta_plan",
+        "dt_sync_plan",
+        "t95_x",
+        "t95_y",
+        "t95_theta",
+        "dt95_sync",
+        "tset_x",
+        "tset_y",
+        "tset_theta",
+        "dtset_sync",
     ]
 
 
@@ -569,7 +577,7 @@ def test_sync_plan_shares_progress_across_axes(tmp_path):
     assert plan.t_y > 0.0
     assert plan.t_theta > 0.0
     assert plan.dt_sync == pytest.approx(0.0)
-    assert plan.duration == pytest.approx(max(plan.t_x, plan.t_y, plan.t_theta))
+    assert plan.duration >= max(plan.t_x, plan.t_y, plan.t_theta)
 
     mid = trajectory.sample(0.5 * plan.duration)
     assert mid.x / plan.dx == pytest.approx(mid.y / plan.dy)
@@ -618,3 +626,91 @@ def test_position_snapshot_exposes_sync_metadata(tmp_path):
 def test_config_rejects_unknown_sync_profile(tmp_path):
     with pytest.raises(ValueError):
         RobotConfig(pos_sync_profile="smooth")
+
+
+
+def _timing_rows(points):
+    return [{"t_ms": int(t * 1000), "x": x, "y": y, "theta_deg": th} for t, x, y, th in points]
+
+
+def test_measure_axis_timing_uses_actual_pose_not_plan():
+    from robot_host.position import measure_axis_timing
+    # x đạt 95 % ở 1.0 s, y ở 0.5 s, theta ở 1.5 s
+    rows = _timing_rows([
+        (0.0, 0.0, 0.0, 0.0),
+        (0.5, 0.30, 0.295, 30.0),
+        (1.0, 0.48, 0.30, 70.0),
+        (1.5, 0.50, 0.30, 88.0),
+        (2.0, 0.50, 0.30, 90.0),
+    ])
+    m = measure_axis_timing(rows, (0.0, 0.0, 0.0), (0.5, 0.3, math.radians(90.0)), 0.01, math.radians(2.0))
+    assert m["t95_x"] == pytest.approx(1.0)
+    assert m["t95_y"] == pytest.approx(0.5)
+    assert m["t95_theta"] == pytest.approx(1.5)
+    assert m["dt95_sync"] == pytest.approx(1.0)
+    # vào dải ±1 cm / ±2°: x tại 1.5 s (0.48 còn ngoài ở 1.0 s), y tại 0.5 s, theta tại 1.5 s
+    assert m["tset_x"] == pytest.approx(1.5)
+    assert m["tset_y"] == pytest.approx(0.5)
+    assert m["tset_theta"] == pytest.approx(1.5)
+    assert m["dtset_sync"] == pytest.approx(1.0)
+
+
+def test_measure_axis_timing_skips_axes_without_motion_and_handles_overshoot():
+    from robot_host.position import measure_axis_timing
+    rows = _timing_rows([
+        (0.0, 0.0, 0.0, 0.0),
+        (0.5, 1.10, 0.0, 0.0),   # vọt lố
+        (1.0, 1.0, 0.0, 0.0),
+    ])
+    m = measure_axis_timing(rows, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.01, math.radians(2.0))
+    assert m["t95_x"] == pytest.approx(0.5)
+    assert m["tset_x"] == pytest.approx(1.0)
+    assert m["t95_y"] is None and m["t95_theta"] is None
+    assert m["dt95_sync"] is None  # chỉ một trục chuyển động
+
+
+def test_measure_axis_timing_needs_samples():
+    from robot_host.position import measure_axis_timing
+    m = measure_axis_timing([], (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.01, 0.03)
+    assert all(value is None for value in m.values())
+
+
+
+def test_feedforward_is_rotated_into_robot_frame():
+    """Tham chiếu chạy theo +y sàn khi robot đã quay 90°: bù trước phải thành +x thân xe."""
+    from robot_host.config import RobotConfig
+    from robot_host.position import PositionController, ReferencePose
+
+    config = RobotConfig()
+    config.pos_kpx = config.pos_kpy = config.pos_kp_theta = 0.0
+    config.pos_v_min = 0.0
+    config.pos_omega_min = 0.0
+    config.pos_a_max = 1000.0
+    config.pos_alpha_max = 1000.0
+    controller = PositionController(config)
+    pose = ReferencePose(0.0, 0.0, math.pi / 2.0, 0.0, 0.0, 0.0)
+    assert controller.begin_goal(pose, 0.0, 1.0, math.pi / 2.0)
+    controller.trajectory = type("T", (), {
+        "kind": "goal",
+        "sample": lambda self, elapsed: ReferencePose(0.0, 0.5, math.pi / 2.0, 0.0, 0.3, 0.0),
+        "is_finished": lambda self, elapsed: False,
+        "final_pose": lambda self: (0.0, 1.0),
+        "reference_points": lambda self: [],
+    })()
+    result = controller.update(pose, 1000, [0, 0, 0, 0], 0.02)
+    assert result["vx"] == pytest.approx(0.3, abs=1e-6)
+    assert result["vy"] == pytest.approx(0.0, abs=1e-6)
+
+
+
+def test_sync_plan_limits_vector_speed_not_each_axis():
+    from robot_host.config import RobotConfig
+    from robot_host.position import ReferencePose, _make_sync_plan
+
+    config = RobotConfig()
+    start = ReferencePose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    plan = _make_sync_plan(start, (0.6, 0.6, 0.0), config, True)
+    # đỉnh vận tốc tổng = peak_factor * d / T không vượt v_max
+    d = math.hypot(0.6, 0.6)
+    assert plan.peak_factor * d / plan.duration <= config.pos_v_max + 1e-9
+    assert plan.duration > max(plan.t_x, plan.t_y)

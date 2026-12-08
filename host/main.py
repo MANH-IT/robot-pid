@@ -133,7 +133,20 @@ def format_position_metrics(metrics):
         "state=%(state)s kind=%(kind)s final_error=%(final_error_m).3f m "
         "final_angle=%(final_error_deg).1f deg time=%(elapsed_s).2f s "
         "overshoot=%(overshoot_pct).1f%% rms_circle=%(rms_circle_error_m).3f m csv=%(csv_path)s"
-    ) % metrics
+    ) % metrics + _format_measured_sync(metrics)
+
+
+def _format_measured_sync(metrics):
+    """Thời gian ĐO thực tế từng trục (t95, tset) và độ lệch đồng bộ."""
+    keys = ("t95_x", "t95_y", "t95_theta", "dt95_sync", "tset_x", "tset_y", "tset_theta", "dtset_sync")
+    if not any(metrics.get(key) is not None for key in keys):
+        return ""
+
+    def fmt(key):
+        value = metrics.get(key)
+        return "-" if value is None else "%.2f" % float(value)
+
+    return " | đo: t95 x=%s y=%s th=%s dt95=%s; tset x=%s y=%s th=%s dtset=%s" % tuple(fmt(k) for k in keys)
 
 
 def _sync_trial(sync):

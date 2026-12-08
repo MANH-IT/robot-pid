@@ -44,7 +44,7 @@ def _goals():
             continue
         if abs(float(last["thetad_deg"]) - 90.0) > 1e-6:
             continue
-        if float(last["dt_sync"]) > 0.0:
+        if float(last["dt_sync_plan"]) > 0.0:
             old = rows
         else:
             sync = rows
@@ -148,7 +148,7 @@ def figure_sync_axes(old, sync):
     labels = ["Cũ", "Đồng bộ"]
     values = []
     for rows in (old, sync):
-        values.append(float(rows[-1]["dt_sync"]) if rows else 0.0)
+        values.append(float(rows[-1]["dt95_sync"] or 0.0) if rows else 0.0)
     bars = axis.bar(labels, values, color=["#d95f02", "#1b6ca8"], width=0.45)
     for bar, value in zip(bars, values):
         axis.text(bar.get_x() + bar.get_width() / 2.0, value + 0.015, "%.3f s" % value, ha="center")

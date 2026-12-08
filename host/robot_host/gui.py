@@ -2058,14 +2058,16 @@ class RobotGUI(object):
                 float(position.get("etheta_deg", 0.0)),
             )
         )
-        sync = position.get("sync") or {}
         sync_text = "đồng bộ %s" % ("ON" if position.get("sync_mode") else "OFF")
-        if sync:
-            sync_text += " · t_x %.2f t_y %.2f t_θ %.2f · Δt_sync %.3f s" % (
-                float(sync.get("t_x", 0.0)),
-                float(sync.get("t_y", 0.0)),
-                float(sync.get("t_theta", 0.0)),
-                float(sync.get("dt_sync", 0.0)),
+        metrics = position.get("metrics") or {}
+        measured = [metrics.get(key) for key in ("t95_x", "t95_y", "t95_theta")]
+        if any(value is not None for value in measured):
+            parts = []
+            for label, value in zip(("x", "y", "θ"), measured):
+                parts.append("%s %s" % (label, "–" if value is None else "%.2f" % float(value)))
+            dt95 = metrics.get("dt95_sync")
+            sync_text += " · t95 đo: %s · Δt95 %s" % (
+                " ".join(parts), "–" if dt95 is None else "%.2f s" % float(dt95)
             )
         self.pos_time_var.set("thời gian %.2f s · %d Hz · %s" % (
             float(position.get("elapsed_s", 0.0)),

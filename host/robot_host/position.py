@@ -40,11 +40,27 @@ CSV_HEADER = [
     "rpm3_actual",
     "rpm4_actual",
     "state",
-    "t_x",
-    "t_y",
-    "t_theta",
-    "dt_sync",
+    "t_x_plan",
+    "t_y_plan",
+    "t_theta_plan",
+    "dt_sync_plan",
+    "t95_x",
+    "t95_y",
+    "t95_theta",
+    "dt95_sync",
+    "tset_x",
+    "tset_y",
+    "tset_theta",
+    "dtset_sync",
 ]
+
+# Ngưỡng coi một trục là "có chuyển động" khi đo thời gian đồng bộ.
+SYNC_MEASURE_MIN_DIST_M = 0.02
+SYNC_MEASURE_MIN_ANGLE_RAD = math.radians(2.0)
+MEASURED_SYNC_KEYS = (
+    "t95_x", "t95_y", "t95_theta", "dt95_sync",
+    "tset_x", "tset_y", "tset_theta", "dtset_sync",
+)
 
 SYNC_ACCEL_FRACTION = 0.25
 
@@ -181,6 +197,14 @@ def _make_sync_plan(start, goal, config, sync):
     )
     moving = [value for value in (t_x, t_y, t_theta) if value > 0.0]
     duration = max(moving) if moving else 0.0
+    if sync:
+        # x và y đi chung một đoạn thẳng: giới hạn v_max/a_max áp cho độ lớn vector
+        # (quãng đường d = hypot(dx, dy)), không áp riêng từng trục – nếu không, vận
+        # tốc tổng vượt v_max, bị limit_velocity cắt và trục dài hơn về đích muộn.
+        t_xy = _axis_duration(
+            math.hypot(dx, dy), config.pos_v_max, config.pos_a_max, accel_fraction, peak_factor
+        )
+        duration = max(duration, t_xy, t_theta)
     if sync or len(moving) < 2:
         dt_sync = 0.0
     else:
@@ -394,6 +418,59 @@ class _CircleTrajectory(object):
         return points
 
 
+
+def measure_axis_timing(samples, start, goal, eps_m, eps_theta_rad):
+    """Đo thời gian thực từng trục từ chuỗi mẫu pose (không dùng thời gian kế hoạch).
+
+    samples: dãy dict có t_ms, x, y, theta_deg. start/goal: (x, y, theta_rad).
+    Trả về dict MEASURED_SYNC_KEYS (giây, tính từ mẫu đầu); trục có quãng đường
+    nhỏ hơn ngưỡng được bỏ qua (None). t95 = lần đầu đạt 95 % quãng đường của trục;
+    tset = thời điểm sau lần cuối trục nằm ngoài dải ±eps quanh đích.
+    """
+    result = {key: None for key in MEASURED_SYNC_KEYS}
+    rows = [row for row in samples if isinstance(row, dict) and "t_ms" in row]
+    if len(rows) < 2 or start is None or goal is None:
+        return result
+    t0 = float(rows[0]["t_ms"])
+    times = [(float(row["t_ms"]) - t0) / 1000.0 for row in rows]
+    axes = {
+        "x": (float(goal[0]) - float(start[0]), [float(row["x"]) - float(start[0]) for row in rows],
+              SYNC_MEASURE_MIN_DIST_M, eps_m),
+        "y": (float(goal[1]) - float(start[1]), [float(row["y"]) - float(start[1]) for row in rows],
+              SYNC_MEASURE_MIN_DIST_M, eps_m),
+    }
+    dtheta = wrap_angle(float(goal[2]) - float(start[2]))
+    theta_progress = [wrap_angle(math.radians(float(row["theta_deg"])) - float(start[2])) for row in rows]
+    axes["theta"] = (dtheta, theta_progress, SYNC_MEASURE_MIN_ANGLE_RAD, eps_theta_rad)
+    t95_values = []
+    tset_values = []
+    for name, (delta, progress, min_delta, eps) in axes.items():
+        if abs(delta) < min_delta:
+            continue
+        t95 = next((t for t, value in zip(times, progress) if value / delta >= 0.95), None)
+        last_out = None
+        for index, value in enumerate(progress):
+            if abs(delta - value) > eps:
+                last_out = index
+        if last_out is None:
+            tset = 0.0
+        elif last_out + 1 < len(times):
+            tset = times[last_out + 1]
+        else:
+            tset = None
+        result["t95_" + name] = t95
+        result["tset_" + name] = tset
+        if t95 is not None:
+            t95_values.append(t95)
+        if tset is not None:
+            tset_values.append(tset)
+    if len(t95_values) >= 2:
+        result["dt95_sync"] = max(t95_values) - min(t95_values)
+    if len(tset_values) >= 2:
+        result["dtset_sync"] = max(tset_values) - min(tset_values)
+    return result
+
+
 class PositionController(object):
     """Bộ điều khiển vị trí P + feed-forward, chạy theo mẫu telemetry."""
 
@@ -543,6 +620,20 @@ class PositionController(object):
             ),
             "csv_path": "",
         }
+        measured = {key: None for key in MEASURED_SYNC_KEYS}
+        if self.kind == "goal" and self.goal is not None:
+            measured = measure_axis_timing(
+                list(self.samples),
+                self.start_pose,
+                self.goal,
+                max(0.0, float(self.config.pos_eps)),
+                math.radians(max(0.0, float(self.config.pos_eps_theta_deg))),
+            )
+            for row in self.samples:
+                for key, value in measured.items():
+                    row[key] = "" if value is None else value
+        self.metrics.update(measured)
+        self.metrics["sync_mode"] = bool(self.config.pos_sync)
         if self.defer_csv:
             self.csv_path = None
             self._csv_pending = True
@@ -677,10 +768,18 @@ class PositionController(object):
             "rpm3_actual": actual[2],
             "rpm4_actual": actual[3],
             "state": state,
-            "t_x": float(self.sync_info.get("t_x", 0.0)),
-            "t_y": float(self.sync_info.get("t_y", 0.0)),
-            "t_theta": float(self.sync_info.get("t_theta", 0.0)),
-            "dt_sync": float(self.sync_info.get("dt_sync", 0.0)),
+            "t_x_plan": float(self.sync_info.get("t_x", 0.0)),
+            "t_y_plan": float(self.sync_info.get("t_y", 0.0)),
+            "t_theta_plan": float(self.sync_info.get("t_theta", 0.0)),
+            "dt_sync_plan": float(self.sync_info.get("dt_sync", 0.0)),
+            "t95_x": "",
+            "t95_y": "",
+            "t95_theta": "",
+            "dt95_sync": "",
+            "tset_x": "",
+            "tset_y": "",
+            "tset_theta": "",
+            "dtset_sync": "",
         }
 
     def update(self, pose, t_ms, rpm_actual, dt):
@@ -743,8 +842,11 @@ class PositionController(object):
             vx = vy = omega = 0.0
         else:
             self.hold_since = None
-            vx = reference.vx + float(self.config.pos_kpx) * ex_r
-            vy = reference.vy + float(self.config.pos_kpy) * ey_r
+            # Bù trước của quỹ đạo tính trong hệ tọa độ sàn: phải quay về hệ thân
+            # robot (cùng phép quay với sai số) trước khi cộng với khâu P.
+            ff_x, ff_y = rotate_error(reference.vx, reference.vy, ptheta)
+            vx = ff_x + float(self.config.pos_kpx) * ex_r
+            vy = ff_y + float(self.config.pos_kpy) * ey_r
             omega = reference.omega + float(self.config.pos_kp_theta) * etheta
             vx, vy, omega = limit_velocity(vx, vy, omega, v_max, omega_max)
             vx, vy = apply_minimum_speed(vx, vy, float(self.config.pos_v_min))
