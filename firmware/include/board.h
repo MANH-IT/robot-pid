@@ -31,8 +31,9 @@ typedef enum {
  *   => dây encoder ngược chiều vật lý. Đảo encoder cả 4 bánh, giữ motor.
  * - Nếu sign-check phát hiện bánh lẻ sai chiều, chỉnh lại đúng bit bánh đó.
  * ------------------------------------------------------------ */
-#define MOTOR_INVERT_MASK   0x0u
-#define ENCODER_INVERT_MASK 0x0Fu
+#define MOTOR_INVERT_MASK   0x0Cu
+#define ENCODER_INVERT_MASK 0x03u
+/* Kết quả quay tay 08/12: FL,FR quay tiến → RPM âm; RL,RR quay tiến → RPM dương. MOTOR_INVERT_MASK 0x0Cu đảo motor cho RL,RR. ENCODER_INVERT_MASK 0x03u đảo encoder cho FL,FR. */
 
 /* ------------------------------------------------------------
  * 2. ENCODER – M1: TIM2 (PA0/PA1), M4: TIM4 (PB6/PB7), M2/M3: EXTI
