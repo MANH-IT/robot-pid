@@ -179,8 +179,8 @@ def _corner(center, forward, left, forward_offset, left_offset):
     )
 
 
-def test_map_heading_offset_is_180_degrees():
-    assert MAP_HEADING_OFFSET_DEG == pytest.approx(180.0)
+def test_map_heading_offset_is_zero_after_sign_fix():
+    assert MAP_HEADING_OFFSET_DEG == pytest.approx(0.0)
 
 
 @pytest.mark.parametrize("theta_deg", [0.0, 90.0, 180.0, -90.0])

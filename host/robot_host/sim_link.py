@@ -48,15 +48,9 @@ class SimulatedLink(RobotLink):
             result = [0.0, 0.0, 0.0, 0.0]
             result[index] = float(manual[1]) * self.config.max_wheel_rpm
             return result
-        # Mô phỏng đảo dấu vx,vy để khớp quy ước bản đồ/thế giới của host và
-        # giúp trajectory tiến đúng hướng trong sim; omega giữ nguyên vì quy ước
-        # quay đã thống nhất với odometry/kinematics ở tầng host.
-        return inverse_kinematics(-velocity[0], -velocity[1], velocity[2], self.config)
-
-    def _position_motion_command_locked(self, vx, vy, omega):
-        # Đảo ngược quy ước sim ở biên vòng vị trí để lệnh vx,vy từ controller
-        # (hệ thế giới/robot host) được mô phỏng đúng hướng.
-        return -float(vx), -float(vy), float(omega)
+        # Giữ nguyên dấu: +vx là tiến, +vy là sang trái, +omega là CCW, khớp
+        # với kinematics/odometry và quy ước dấu mới của robot thật.
+        return inverse_kinematics(velocity[0], velocity[1], velocity[2], self.config)
 
     def _loop(self):
         dt = 0.01

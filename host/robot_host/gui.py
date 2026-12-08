@@ -134,7 +134,8 @@ class RobotGUI(object):
         self._closed = False
         self._window_hidden = False
         self._trajectory = TrajectoryHistory()
-        self._map_view = MapViewport(rotation_deg=90.0 if self.simulated else 0.0)
+        # Sim xoay -90° để chiều tiến (+x) hiển thị hướng lên; robot thật dùng 0°.
+        self._map_view = MapViewport(rotation_deg=-90.0 if self.simulated else 0.0)
         self._map_canvas = None
         self._map_drawn_count = 0
         self._map_fit_pending = False

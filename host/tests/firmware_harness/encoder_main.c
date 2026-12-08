@@ -118,6 +118,19 @@ int main(void)
         CHECK(fabsf(encoder_get_rpm(MOTOR_M1) - 29.54545f) < 0.01f);
     }
 
+    harness_reset();
+    {
+        TIM_HandleTypeDef htim2;
+        htim2.Instance = TIM2;
+        encoder_init(&m1, MOTOR_M1, &htim2, GPIOA, GPIO_PIN_0, GPIOA, GPIO_PIN_1, ENCODER_CPR, 1u);
+        harness_tim_counter[1] = 65530u;
+        encoder_sample_all(0.01f);
+        harness_tim_counter[1] = 10u;
+        encoder_sample_all(0.01f);
+        CHECK(encoder_get_delta(MOTOR_M1) == -16);
+        CHECK(fabsf(encoder_get_rpm(MOTOR_M1) + 29.54545f) < 0.01f);
+    }
+
     printf("ENCODER_HARNESS_OK\n");
     return 0;
 }

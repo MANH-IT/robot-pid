@@ -9,7 +9,9 @@ import math
 from collections import deque, namedtuple
 
 
-MAP_HEADING_OFFSET_DEG = 180.0
+# +x là chiều tiến của robot (khớp kinematics/odometry sau khi sửa dấu encoder),
+# nên mũi robot vẽ trùng chiều +x, không cần bù 180°.
+MAP_HEADING_OFFSET_DEG = 0.0
 
 
 TrajectoryPoint = namedtuple(

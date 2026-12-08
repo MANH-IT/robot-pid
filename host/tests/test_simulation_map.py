@@ -55,7 +55,7 @@ def _advance(link, velocity, steps=10, dt=0.02):
     return link.odometry.pose.copy()
 
 
-def _view(rotation_deg=90.0):
+def _view(rotation_deg=-90.0):
     return MapViewport(400, 300, center_x=0.0, center_y=0.0,
                        pixels_per_m=100.0, rotation_deg=rotation_deg)
 
@@ -87,13 +87,22 @@ def test_key_mapping_keeps_body_forward_strafe_and_yaw():
     assert _key_velocity("cw") == (0.0, 0.0, -1.0)
 
 
-def test_simulated_link_rotates_body_velocity_to_display_frame():
+def test_simulated_link_keeps_body_velocity_sign():
     config = RobotConfig()
     link = SimulatedLink(config, noise_rpm=0.0)
     link.operator_set_velocity(1.0, 0.0, 0.0)
     assert link._target_rpms() == pytest.approx(
-        inverse_kinematics(-1.0, 0.0, 0.0, config)
+        inverse_kinematics(1.0, 0.0, 0.0, config)
     )
+    link.close()
+
+
+def test_simulated_forward_command_gives_positive_rpms():
+    link = SimulatedLink(RobotConfig(), noise_rpm=0.0)
+    link.operator_set_velocity(1.0, 0.0, 0.0)
+    rpms = link._target_rpms()
+    assert rpms
+    assert all(value > 0.0 for value in rpms), rpms
     link.close()
 
 
@@ -140,10 +149,10 @@ def test_real_robot_velocity_uses_heading_offset():
     assert velocity == pytest.approx(heading, abs=1e-6)
 
 
-def test_simulation_velocity_keeps_raw_theta():
+def test_simulation_velocity_matches_heading():
     view = _view(rotation_deg=0.0)
     dummy = SimpleNamespace(_map_view=view, config=RobotConfig(), simulated=True)
-    point = TrajectoryPoint(0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0)
+    point = TrajectoryPoint(0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
     geometry = RobotGUI._map_robot_geometry(dummy, point)
     heading = _normalized(_vector(geometry["heading"]))
     velocity = _normalized(_vector(geometry["velocity"][:2]))
@@ -184,7 +193,7 @@ def test_simulation_forward_plus_right_is_diagonal_up_right():
 
 
 def test_rotated_viewport_round_trips_and_keeps_zoom_anchor():
-    view = _view()
+    view = _view(90.0)
     assert view.world_to_screen(0.0, 0.0) == (200.0, 150.0)
     assert view.world_to_screen(1.0, 0.0) == pytest.approx((200.0, 250.0))
     assert view.world_to_screen(0.0, 1.0) == pytest.approx((300.0, 150.0))
@@ -202,7 +211,7 @@ def test_rotated_map_grid_draws_both_screen_axes():
     dummy = SimpleNamespace(
         _map_show_grid=True,
         _map_canvas=canvas,
-        _map_view=_view(),
+        _map_view=_view(90.0),
         _map_grid_step=lambda ppm, target_px=72.0: 1.0,
         _map_tick_text=lambda value: "%g" % value,
         font_family="TkDefaultFont",

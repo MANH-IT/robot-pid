@@ -66,6 +66,12 @@ def test_board_pinmap():
         assert _has_define(BOARD, name, value), name
 
 
+# Test dấu encoder sau lần chạy thật: cả 4 bánh đảo encoder, không đảo motor
+def test_encoder_invert_mask_matches_bench_test():
+    assert _has_define(BOARD, "MOTOR_INVERT_MASK", "0x0u")
+    assert _has_define(BOARD, "ENCODER_INVERT_MASK", "0x0Fu")
+
+
 # Test encoder M2/M3 dùng EXTI cả hai kênh; M1/M4 dùng timer encoder
 def test_software_encoders_use_both_channels():
     assert MAIN.count("GPIO_MODE_IT_RISING_FALLING") >= 4

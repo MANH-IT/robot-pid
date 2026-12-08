@@ -24,11 +24,15 @@ typedef enum {
 } MotorId;
 
 /* ------------------------------------------------------------
- * 1. ĐẢO CHIỀU BÁNH (khi đấu dây motor/encoder bị ngược)
- * Bit 0..3 tương ứng M1..M4. Luôn đảo cặp MOTOR+ENCODER của cùng bánh.
+ * 1. QUY ƯỚC DẤU VÀ ĐẢO CHIỀU BÁNH
+ * - Duty motor dương làm bánh lăn tới; count encoder dương khi bánh lăn tới.
+ * - Bit 0..3 tương ứng M1 (FL)..M4 (RR), mỗi bit đảo riêng motor hoặc encoder.
+ * - Lần chạy thật 08/12/2026: lệnh tiến (SP dương) cho RPM âm ở cả 4 bánh
+ *   => dây encoder ngược chiều vật lý. Đảo encoder cả 4 bánh, giữ motor.
+ * - Nếu sign-check phát hiện bánh lẻ sai chiều, chỉnh lại đúng bit bánh đó.
  * ------------------------------------------------------------ */
 #define MOTOR_INVERT_MASK   0x0u
-#define ENCODER_INVERT_MASK 0x0u
+#define ENCODER_INVERT_MASK 0x0Fu
 
 /* ------------------------------------------------------------
  * 2. ENCODER – M1: TIM2 (PA0/PA1), M4: TIM4 (PB6/PB7), M2/M3: EXTI
