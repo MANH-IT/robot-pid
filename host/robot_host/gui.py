@@ -24,8 +24,15 @@ from .odometry_map import (
     body_to_world_velocity,
 )
 from .pulse import analyze_step, build_plan
-from .sign_check import describe as describe_sign_check
-from .sign_check import summarize as summarize_sign_check
+from .sign_check import (
+    SIGN_CHECK_DURATION_S,
+    classify as classify_sign_check,
+    describe_classified as describe_classified_sign_check,
+    describe_proposal as describe_proposal_sign_check,
+    propose_masks as propose_sign_check_masks,
+    read_masks as read_sign_check_masks,
+    summarize as summarize_sign_check,
+)
 from .theme import PALETTES, contrast_fg
 from .ui_prefs import load_prefs, save_prefs
 
@@ -123,6 +130,10 @@ class RobotGUI(object):
         self._position_run_seq = -1
         self._position_reference = []
         self._position_goal = None
+        self._sign_check_active = False
+        self._sign_check_after_id = None
+        self._sign_check_results = {}
+        self._sign_check_masks = None
         self._telemetry_log = deque(maxlen=60000)
         self._log_entries = deque(maxlen=3000)
         self._banner_visible = False
@@ -2325,6 +2336,8 @@ class RobotGUI(object):
 
     def _on_focus_out(self, _event):
         """Cửa sổ mất focus: dừng mọi chế độ đang điều khiển robot."""
+        if getattr(self, "_sign_check_active", False):
+            RobotGUI._sign_check_cancel(self, "mất focus")
         RobotGUI._block_held_directions(self)
         if self.directions:
             self._software_stop()
@@ -2339,6 +2352,8 @@ class RobotGUI(object):
 
     def _on_unmap(self, event=None):
         """Cửa sổ bị ẩn/thu nhỏ: dừng cả chuyển động và xung."""
+        if getattr(self, "_sign_check_active", False):
+            RobotGUI._sign_check_cancel(self, "cửa sổ ẩn")
         if event is not None:
             widget = getattr(event, "widget", None)
             if widget is not None and widget is not getattr(self, "root", None):
@@ -2467,6 +2482,8 @@ class RobotGUI(object):
 
     def _software_stop(self):
         """Chốt STOP: xóa hướng, dừng xung, gửi STOP lặp tới lệnh chuyển động mới."""
+        if getattr(self, "_sign_check_active", False):
+            RobotGUI._sign_check_cancel(self, "STOP")
         RobotGUI._block_held_directions(self)
         self.directions.clear()
         self._pulse_stop(send_stop=False)
@@ -2676,12 +2693,16 @@ class RobotGUI(object):
         if callable(release):
             release()
         self._pulse_stop(status="Đã dừng (kiểm tra dấu)", send_stop=False)
+        if getattr(self, "_sign_check_masks", None) is None:
+            self._sign_check_masks = read_sign_check_masks()
         self._sign_check_active = True
         self._sign_check_wheel = wheel
         self._sign_check_duty = duty
         self._sign_check_samples = []
-        self._sign_check_deadline = time.monotonic() + 1.5
-        self.sign_status_var.set("Đang chạy B%d duty %.3f..." % (wheel, duty))
+        self._sign_check_deadline = time.monotonic() + SIGN_CHECK_DURATION_S
+        self.sign_status_var.set(
+            "Đang chạy B%d duty %.3f trong %.1f s..." % (wheel, duty, SIGN_CHECK_DURATION_S)
+        )
         self.link.operator_set_manual(wheel, duty)
         self._log("KIỂM TRA DẤU: B%d duty %.3f" % (wheel, duty), "warn")
         self._sign_check_after_id = self.root.after(50, self._sign_check_poll)
@@ -2698,18 +2719,53 @@ class RobotGUI(object):
             return
         self._sign_check_finish()
 
+    def _sign_check_cancel(self, reason="hủy"):
+        """Hủy phép thử đang chạy (STOP, mất focus, đóng cửa sổ)."""
+        if not getattr(self, "_sign_check_active", False):
+            return False
+        self._sign_check_active = False
+        if self._sign_check_after_id is not None:
+            try:
+                self.root.after_cancel(self._sign_check_after_id)
+            except tk.TclError:
+                pass
+            self._sign_check_after_id = None
+        self.link.stop()
+        self.sign_status_var.set("Đã hủy kiểm tra dấu")
+        self._log("KIỂM TRA DẤU: hủy (%s)" % reason, "warn")
+        return True
+
     def _sign_check_finish(self):
         self._sign_check_active = False
         self._sign_check_after_id = None
         self.link.stop()
-        result = summarize_sign_check(
-            self._sign_check_wheel,
-            self._sign_check_duty,
-            self._sign_check_samples,
+        wheel = self._sign_check_wheel
+        duty = self._sign_check_duty
+        samples = self._sign_check_samples
+        base = summarize_sign_check(wheel, duty, samples)
+        answer = messagebox.askyesnocancel(
+            "Kiểm tra dấu B%d" % wheel,
+            "B%d: duty %.3f, RPM trung bình %.2f.\n\n"
+            "Bánh có quay CÙNG chiều với lệnh không?\n"
+            "Có = cùng chiều, Không = ngược chiều, Hủy = bỏ kết quả."
+            % (wheel, duty, base["mean_rpm"]),
         )
-        text = describe_sign_check(result)
+        if answer is None:
+            self.sign_status_var.set("Đã hủy kiểm tra dấu B%d" % wheel)
+            self._log("KIỂM TRA DẤU B%d: đã hủy" % wheel, "warn")
+            return
+        result = classify_sign_check(wheel, duty, samples, answer)
+        self._sign_check_results[wheel] = result
+        text = describe_classified_sign_check(result)
         self.sign_status_var.set(text)
-        self._log("KIỂM TRA DẤU: " + text, "success" if result["matches"] else "error")
+        self._log("KIỂM TRA DẤU: " + text, "success" if result["ok"] else "error")
+        if self._sign_check_masks is None:
+            self._sign_check_masks = read_sign_check_masks()
+        motor_mask, encoder_mask = self._sign_check_masks
+        proposal = propose_sign_check_masks(
+            list(self._sign_check_results.values()), motor_mask, encoder_mask
+        )
+        self._log("ĐỀ XUẤT MASK:\n" + describe_proposal_sign_check(proposal), "warn")
         self._update_position_panel(self.link.position_snapshot().get("position", {}))
 
     def _apply_manual(self):
@@ -4642,6 +4698,8 @@ class RobotGUI(object):
         """Đóng cửa sổ GUI: dừng xung và gửi STOP trước khi thoát."""
         if getattr(self, "_closed", False):
             return
+        if getattr(self, "_sign_check_active", False):
+            RobotGUI._sign_check_cancel(self, "đóng cửa sổ")
         self._closed = True
         for after_attr in ("_tick_after", "_pulse_after_id", "_toast_after", "_onboarding_after"):
             after_id = getattr(self, after_attr, None)

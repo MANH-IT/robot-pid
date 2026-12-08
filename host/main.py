@@ -9,8 +9,16 @@ import time
 from robot_host.config import RobotConfig
 from robot_host.gui import RobotGUI
 from robot_host.serial_link import SerialLink
-from robot_host.sign_check import describe as describe_sign_check
-from robot_host.sign_check import summarize as summarize_sign_check
+from robot_host.sign_check import (
+    SIGN_CHECK_DUTY,
+    SIGN_CHECK_DURATION_S,
+    classify as classify_sign_check,
+    describe_classified as describe_classified_sign_check,
+    describe_proposal as describe_proposal_sign_check,
+    propose_masks as propose_sign_check_masks,
+    read_masks as read_sign_check_masks,
+    summarize as summarize_sign_check,
+)
 from robot_host.sim_link import SimulatedLink
 
 
@@ -60,6 +68,8 @@ def parse_args():
                         help="chạy lần lượt 3 điểm đích, hình vuông và đường tròn (in metrics)")
     parser.add_argument("--sign-check", type=int, choices=(1, 2, 3, 4), metavar="WHEEL",
                         help="kiểm tra dấu encoder một bánh bằng PWM thủ công")
+    parser.add_argument("--sign-check-all", action="store_true",
+                        help="kiểm tra dấu lần lượt cả 4 bánh và đề xuất mask tổng hợp")
     parser.add_argument("--pos-kpx", type=positive_float)
     parser.add_argument("--pos-kpy", type=positive_float)
     parser.add_argument("--pos-kp-theta", type=positive_float)
@@ -197,19 +207,19 @@ def run_monitor(link, args=None):
         pass
 
 
-def run_sign_check(link, wheel, duration=1.5, duty=0.15):
+def _perform_sign_check(link, wheel, duration, duty):
     link.stop()
     deadline = time.monotonic() + 5.0
     while not link.telemetry_fresh() and time.monotonic() < deadline:
         time.sleep(0.05)
     if not link.telemetry_fresh():
         print("Kiểm tra dấu: chưa có telemetry")
-        return 2
+        return None
     link.release_motion_latch()
     if not link.operator_set_manual(wheel, duty):
         link.stop()
         print("Kiểm tra dấu: không gửi được lệnh PWM")
-        return 2
+        return None
     print("Kiểm tra dấu B%d: duty %.3f trong %.1f s..." % (wheel, duty, duration))
     samples = []
     started = time.monotonic()
@@ -219,9 +229,64 @@ def run_sign_check(link, wheel, duration=1.5, duty=0.15):
             samples.append(telemetry.rpm_actual[wheel - 1])
         time.sleep(0.05)
     link.stop()
-    result = summarize_sign_check(wheel, duty, samples)
-    print(describe_sign_check(result))
-    return 0 if result["matches"] else 1
+    return samples
+
+
+def _ask_same_direction(wheel, result):
+    prompt = (
+        "B%d: RPM trung bình %.2f. Bánh quay CÙNG chiều lệnh? (c/k): "
+        % (wheel, result["mean_rpm"])
+    )
+    while True:
+        try:
+            answer = input(prompt).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return None
+        if answer in ("c", "co", "có", "y", "yes"):
+            return True
+        if answer in ("k", "khong", "không", "n", "no"):
+            return False
+        print("Nhập 'c' (có) hoặc 'k' (không).")
+
+
+def run_sign_check(link, wheel, duration=SIGN_CHECK_DURATION_S, duty=SIGN_CHECK_DUTY):
+    samples = _perform_sign_check(link, wheel, duration, duty)
+    if samples is None:
+        return 2
+    result = classify_sign_check(
+        wheel,
+        duty,
+        samples,
+        _ask_same_direction(wheel, summarize_sign_check(wheel, duty, samples)),
+    )
+    print(describe_classified_sign_check(result))
+    motor_mask, encoder_mask = read_sign_check_masks()
+    proposal = propose_sign_check_masks([result], motor_mask, encoder_mask)
+    print("ĐỀ XUẤT MASK:")
+    print(describe_proposal_sign_check(proposal))
+    return 0 if result["ok"] else 1
+
+
+def run_sign_check_all(link, duration=SIGN_CHECK_DURATION_S, duty=SIGN_CHECK_DUTY):
+    results = []
+    for wheel in (1, 2, 3, 4):
+        samples = _perform_sign_check(link, wheel, duration, duty)
+        if samples is None:
+            return 2
+        result = classify_sign_check(
+            wheel,
+            duty,
+            samples,
+            _ask_same_direction(wheel, summarize_sign_check(wheel, duty, samples)),
+        )
+        print(describe_classified_sign_check(result))
+        results.append(result)
+    motor_mask, encoder_mask = read_sign_check_masks()
+    proposal = propose_sign_check_masks(results, motor_mask, encoder_mask)
+    print("ĐỀ XUẤT MASK:")
+    print(describe_proposal_sign_check(proposal))
+    return 0 if all(result["ok"] for result in results) else 1
 
 
 def main():
@@ -242,7 +307,7 @@ def main():
     apply_position_args(config, args)
     if args.pos_suite or args.pos_goal is not None or args.pos_shape is not None:
         args.monitor = True
-    if args.sign_check is not None:
+    if args.sign_check is not None or args.sign_check_all:
         args.monitor = True
 
     if args.sim:
@@ -259,9 +324,11 @@ def main():
                 args.init_pose[1],
                 math.radians(args.init_pose[2]),
             )
+        if args.sign_check_all:
+            raise SystemExit(run_sign_check_all(link))
         if args.sign_check is not None:
             raise SystemExit(run_sign_check(link, args.sign_check))
-        elif args.monitor:
+        if args.monitor:
             run_monitor(link, args)
         else:
             RobotGUI(

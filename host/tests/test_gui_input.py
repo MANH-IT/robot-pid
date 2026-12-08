@@ -537,3 +537,72 @@ def test_apply_theme_stops_active_pulse_safely(monkeypatch):
     assert "Đã dừng (đổi giao diện)" in pulse_status.values
     assert len([c for c in root.after_calls if c[0] == 50]) == 1
     assert gui._tick_after == [c for c in root.after_calls if c[0] == 50][0][2]
+
+
+def _sign_gui(wheel=1, rpms=(5.0, 5.0, 5.0, 5.0)):
+    logs = []
+    status = []
+    gui = SimpleNamespace(
+        _sign_check_active=True,
+        _sign_check_after_id=None,
+        _sign_check_wheel=wheel,
+        _sign_check_duty=0.15,
+        _sign_check_samples=list(rpms),
+        _sign_check_results={},
+        _sign_check_masks=(0x00, 0x0F),
+        sign_status_var=SimpleNamespace(set=status.append),
+        link=SimpleNamespace(
+            stop=lambda: None,
+            position_snapshot=lambda: {"position": {}},
+        ),
+        _update_position_panel=lambda position: None,
+    )
+    gui._log = lambda text, level=None: logs.append((text, level))
+    gui._logs = logs
+    gui._status = status
+    return gui
+
+
+def test_gui_sign_check_finish_accumulates_results(monkeypatch):
+    import robot_host.gui as gui_module
+
+    gui = _sign_gui(wheel=2, rpms=(-5.0, -5.0, -5.0, -5.0))
+    monkeypatch.setattr(gui_module.messagebox, "askyesnocancel", lambda *a, **k: False)
+
+    RobotGUI._sign_check_finish(gui)
+
+    assert gui._sign_check_active is False
+    assert gui._sign_check_results[2]["action"] == "MOTOR"
+    joined = "\n".join(text for text, _ in gui._logs)
+    assert "ĐẢO MOTOR" in joined
+    assert "MOTOR_INVERT_MASK   0x00u -> 0x02u" in joined
+    assert "CHƯA THỬ: B1, B3, B4" in joined
+
+
+def test_gui_sign_check_finish_cancel_discards(monkeypatch):
+    import robot_host.gui as gui_module
+
+    gui = _sign_gui(wheel=1)
+    monkeypatch.setattr(gui_module.messagebox, "askyesnocancel", lambda *a, **k: None)
+
+    RobotGUI._sign_check_finish(gui)
+
+    assert gui._sign_check_results == {}
+    assert gui._status[-1] == "Đã hủy kiểm tra dấu B1"
+
+
+def test_gui_sign_check_cancel_stops_motor():
+    stopped = []
+    gui = SimpleNamespace(
+        _sign_check_active=True,
+        _sign_check_after_id=None,
+        root=SimpleNamespace(after_cancel=lambda after_id: None),
+        link=SimpleNamespace(stop=lambda: stopped.append(True)),
+        sign_status_var=SimpleNamespace(set=lambda value: None),
+    )
+    gui._log = lambda text, level=None: None
+
+    assert RobotGUI._sign_check_cancel(gui, "STOP") is True
+    assert gui._sign_check_active is False
+    assert stopped == [True]
+    assert RobotGUI._sign_check_cancel(gui, "STOP") is False

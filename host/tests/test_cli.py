@@ -157,3 +157,77 @@ def test_sign_check_cli_exits_with_result(monkeypatch):
     with pytest.raises(SystemExit) as error:
         main.main()
     assert error.value.code == 2
+
+
+def test_parse_args_accepts_sign_check_all():
+    saved = sys.argv
+    sys.argv = ["main.py", "--sign-check-all"]
+    try:
+        args = main.parse_args()
+    finally:
+        sys.argv = saved
+    assert args.sign_check_all is True
+
+
+def _fake_sign_link(rpms):
+    from types import SimpleNamespace
+
+    class _Link(object):
+        def __init__(self):
+            self.manual = []
+            self.stops = 0
+
+        def stop(self):
+            self.stops += 1
+
+        def telemetry_fresh(self):
+            return True
+
+        def release_motion_latch(self):
+            pass
+
+        def operator_set_manual(self, wheel, duty):
+            self.manual.append((wheel, duty))
+            return True
+
+        def snapshot(self):
+            return {"telemetry": SimpleNamespace(rpm_actual=list(rpms))}
+
+    return _Link()
+
+
+def test_run_sign_check_ok_keeps_masks(monkeypatch, capsys):
+    link = _fake_sign_link([5.0, 5.0, 5.0, 5.0])
+    monkeypatch.setattr("builtins.input", lambda prompt: "c")
+
+    code = main.run_sign_check(link, 1, duration=0.01, duty=0.15)
+
+    assert code == 0
+    assert link.manual == [(1, 0.15)]
+    assert link.stops >= 1
+    output = capsys.readouterr().out
+    assert "ĐỀ XUẤT MASK" in output
+    assert "ENCODER_INVERT_MASK 0x0Fu -> 0x0Fu" in output
+
+
+def test_run_sign_check_motor_mismatch_proposes_toggle(monkeypatch, capsys):
+    link = _fake_sign_link([-5.0, -5.0, -5.0, -5.0])
+    monkeypatch.setattr("builtins.input", lambda prompt: "k")
+
+    code = main.run_sign_check(link, 2, duration=0.01, duty=0.15)
+
+    assert code == 1
+    output = capsys.readouterr().out
+    assert "MOTOR_INVERT_MASK   0x00u -> 0x02u" in output
+
+
+def test_run_sign_check_all_reports_each_wheel(monkeypatch, capsys):
+    link = _fake_sign_link([5.0, 5.0, 5.0, 5.0])
+    monkeypatch.setattr("builtins.input", lambda prompt: "c")
+
+    code = main.run_sign_check_all(link, duration=0.01, duty=0.15)
+
+    assert code == 0
+    assert [wheel for wheel, _ in link.manual] == [1, 2, 3, 4]
+    output = capsys.readouterr().out
+    assert "Đã thử: B1, B2, B3, B4" in output
