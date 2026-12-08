@@ -73,6 +73,12 @@ DIRECTION_KEYS = {
     "E": "cw",
 }
 
+# Mã phím ảo Windows (VK_*) của W/S/A/D/Q/E: không đổi theo bộ gõ (Unikey/EVKey
+# kiểu Telex biến W thành "ư" nên keysym/char có thể không còn là "w").
+WINDOWS_VK_DIRECTIONS = {87: "forward", 83: "back", 65: "left", 68: "right", 81: "ccw", 69: "cw"}
+# Ký tự bộ gõ tiếng Việt có thể sinh ra khi giữ phím W (Telex: w -> ư).
+IME_DIRECTION_CHARS = {"ư": "forward", "Ư": "forward"}
+
 
 # Chờ (ms) trước khi coi một lần thả phím lái là thật (lọc thả/nhấn giả khi giữ phím).
 KEY_RELEASE_DEBOUNCE_MS = 80
@@ -2419,10 +2425,28 @@ class RobotGUI(object):
 
         Dùng keysym (không phụ thuộc Caps Lock/IME/bố cục bàn phím) và chỉ
         fallback sang event.char khi keysym không khớp."""
-        direction = DIRECTION_KEYS.get(event.keysym.lower())
-        if direction is None and event.char:
-            direction = DIRECTION_KEYS.get(event.char.lower())
+        direction = DIRECTION_KEYS.get(str(getattr(event, "keysym", "")).lower())
+        char = getattr(event, "char", "") or ""
+        if direction is None and char:
+            direction = DIRECTION_KEYS.get(char.lower()) or IME_DIRECTION_CHARS.get(char)
+        is_windows = getattr(self, "_is_windows_keyboard", None)
+        if direction is None and callable(is_windows) and is_windows():
+            direction = WINDOWS_VK_DIRECTIONS.get(getattr(event, "keycode", None))
         return direction
+
+    def _is_windows_keyboard(self):
+        """keycode chỉ là mã VK ổn định trên Windows; X11/macOS dùng mã khác."""
+        cached = getattr(self, "_windowing_system", None)
+        if cached is None:
+            try:
+                cached = self.root.tk.call("tk", "windowingsystem")
+            except (AttributeError, tk.TclError):
+                cached = ""
+            try:
+                self._windowing_system = cached
+            except AttributeError:
+                pass
+        return cached == "win32"
 
     @staticmethod
     def _is_text_input_event(event):

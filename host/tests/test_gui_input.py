@@ -674,3 +674,34 @@ def test_real_release_stops_after_debounce():
     gui.root.fire()
     assert gui.directions == set()
     assert velocities[-1] == (0.0, 0.0, 0.0)
+
+
+
+def _key_event(keysym, char, keycode):
+    return SimpleNamespace(keysym=keysym, char=char, keycode=keycode, widget=None)
+
+
+def test_direction_from_vietnamese_ime_char_and_windows_keycode():
+    win = SimpleNamespace(_windowing_system="win32")
+    win._is_windows_keyboard = lambda: RobotGUI._is_windows_keyboard(win)
+    # Telex: giữ W sinh ra "ư"
+    assert RobotGUI._direction_for(win, _key_event("??", "ư", 0)) == "forward"
+    # keysym/char lạ nhưng mã VK là W
+    assert RobotGUI._direction_for(win, _key_event("??", "", 87)) == "forward"
+    assert RobotGUI._direction_for(win, _key_event("??", "", 83)) == "back"
+    # không phải Windows: không tin keycode
+    x11 = SimpleNamespace(_windowing_system="x11")
+    x11._is_windows_keyboard = lambda: RobotGUI._is_windows_keyboard(x11)
+    assert RobotGUI._direction_for(x11, _key_event("??", "", 87)) is None
+
+
+def test_ime_char_press_cancels_pending_w_release():
+    gui, velocities, stops = _debounce_gui()
+    gui._windowing_system = "win32"
+    gui._is_windows_keyboard = lambda: True
+    RobotGUI._on_key_press(gui, _event("w", "w"))
+    RobotGUI._on_key_release(gui, _event("w", "w"))
+    RobotGUI._on_key_press(gui, SimpleNamespace(keysym="??", char="ư", keycode=0, widget=None))
+    gui.root.fire()
+    assert gui.directions == {"forward"}
+    assert stops == []
