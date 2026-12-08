@@ -51,6 +51,8 @@ class RobotConfig(object):
         pos_circle_radius=0.5,
         pos_circle_speed=0.2,
         pos_csv_dir="",
+        pos_sync=True,
+        pos_sync_profile="trapezoid",
     ):
         self.wheel_radius_m = float(wheel_radius_m)
         self.wheelbase_m = float(wheelbase_m)
@@ -83,6 +85,8 @@ class RobotConfig(object):
         self.pos_circle_radius = float(pos_circle_radius)
         self.pos_circle_speed = float(pos_circle_speed)
         self.pos_csv_dir = str(pos_csv_dir)
+        self.pos_sync = bool(pos_sync)
+        self.pos_sync_profile = str(pos_sync_profile)
         self._validate()
 
     def _validate(self):
@@ -157,6 +161,8 @@ class RobotConfig(object):
             raise ValueError("pos_v_min phải <= pos_v_max")
         if float(self.pos_omega_min) > float(self.pos_omega_max):
             raise ValueError("pos_omega_min phải <= pos_omega_max")
+        if self.pos_sync_profile not in ("linear", "trapezoid"):
+            raise ValueError("pos_sync_profile phải là 'linear' hoặc 'trapezoid'")
 
     @property
     def yaw_arm_m(self):
@@ -225,6 +231,8 @@ class RobotConfig(object):
             pos_circle_radius=self.pos_circle_radius,
             pos_circle_speed=self.pos_circle_speed,
             pos_csv_dir=self.pos_csv_dir,
+            pos_sync=self.pos_sync,
+            pos_sync_profile=self.pos_sync_profile,
         )
 
     def __repr__(self):

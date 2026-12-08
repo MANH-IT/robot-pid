@@ -345,3 +345,16 @@ def test_telemetry_baud_and_rate_reduced():
     assert _has_define(CONFIG, "UART_BAUDRATE", "230400u")
     assert _has_define(CONFIG, "ROBOT_TELEMETRY_PERIOD_MS", "40u")
     assert _has_define(CONFIG, "ROBOT_UART_TIMEOUT_MS", "500u")
+
+
+def test_synchronized_ramp_keeps_wheel_ratio_and_stops_immediately():
+    assert _has_define(CONFIG, "SYNC_RAMP_RPM_PER_S", "600.0f")
+    assert "void control_get_command_rpm(float out[MOTOR_COUNT]);" in CONTROL_H
+    step = _body(CONTROL, "void control_step(float dt, uint8_t enabled)")
+    assert "update_ramp_targets(dt);" in step
+    ramp = _body(CONTROL, "static void update_ramp_targets(float dt)")
+    assert "SYNC_RAMP_RPM_PER_S * dt" in ramp
+    assert "target_rpm[index] += (delta / max_delta) * step;" in ramp
+    assert "command_rpm" in ramp
+    halt = _body(CONTROL, "static void halt_all(void)")
+    assert "command_rpm[index] = 0.0f" in halt

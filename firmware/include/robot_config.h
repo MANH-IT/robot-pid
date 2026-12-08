@@ -62,6 +62,11 @@
 #define RUNAWAY_ZERO_TARGET_RPM     80.0f
 #define FAULT_RESET_STOPPED_RPM     2.0f
 
+/* Ramp đồng bộ 4 bánh: mọi bánh cùng xuất phát và cùng tới đích (giữ nguyên
+ * tỉ lệ vector), tốc độ ramp giới hạn theo bánh có thay đổi lớn nhất.
+ * 600 RPM/s đủ mượt cho bước 0 -> 300 RPM trong 0.5 s. */
+#define SYNC_RAMP_RPM_PER_S         600.0f
+
 /* Đảo chiều nếu cần (sau khi test thực tế) */
 #define VY_INVERTED         0
 #define OMEGA_INVERTED      0

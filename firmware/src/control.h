@@ -28,6 +28,7 @@ void control_set_manual(uint8_t index, float duty);
 void control_encoder_isr(uint8_t index);
 void control_get_actual_rpm(float out[MOTOR_COUNT]);
 void control_get_target_rpm(float out[MOTOR_COUNT]);
+void control_get_command_rpm(float out[MOTOR_COUNT]);
 void control_set_pid(uint8_t index, float kp, float ki, float kd);
 void control_set_deadzone(uint8_t index, float deadzone);
 

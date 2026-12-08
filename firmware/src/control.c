@@ -17,6 +17,7 @@ extern TIM_HandleTypeDef htim4;
 
 static Encoder encoders[MOTOR_COUNT];
 static PidController pids[MOTOR_COUNT];
+static float command_rpm[MOTOR_COUNT];
 static float target_rpm[MOTOR_COUNT];
 static float actual_rpm[MOTOR_COUNT];
 static uint32_t no_feedback_ms[MOTOR_COUNT];
@@ -125,6 +126,7 @@ static void halt_all(void)
     motor_stop_all();
     motor_driver_enable(0u);
     for (index = 0u; index < MOTOR_COUNT; index++) {
+        command_rpm[index] = 0.0f;
         target_rpm[index] = 0.0f;
         zero_target_ms[index] = 0u;
         pid_reset(&pids[index], actual_rpm[index]);
@@ -166,6 +168,7 @@ void control_init(void)
 
     for (index = 0u; index < MOTOR_COUNT; index++) {
         pid_init(&pids[index], PID_KP_DEFAULT, PID_KI_DEFAULT, PID_KD_DEFAULT, DEADZONE_DEFAULT);
+        command_rpm[index] = 0.0f;
         target_rpm[index] = 0.0f;
         actual_rpm[index] = 0.0f;
     }
@@ -342,6 +345,39 @@ void control_set_velocity(float vx, float vy, float omega)
     control_set_wheel_rpm(rpm);
 }
 
+static void update_ramp_targets(float dt)
+{
+    uint8_t index;
+    float max_delta = 0.0f;
+    float step;
+
+    for (index = 0u; index < MOTOR_COUNT; index++) {
+        float delta = command_rpm[index] - target_rpm[index];
+        float magnitude = delta < 0.0f ? -delta : delta;
+        if (magnitude > max_delta) {
+            max_delta = magnitude;
+        }
+    }
+    if (max_delta <= 0.0f) {
+        return;
+    }
+
+    step = SYNC_RAMP_RPM_PER_S * dt;
+    if (step >= max_delta) {
+        for (index = 0u; index < MOTOR_COUNT; index++) {
+            target_rpm[index] = command_rpm[index];
+        }
+        return;
+    }
+
+    /* Tỉ lệ theo bánh thay đổi nhiều nhất: 4 bánh cùng tới đích một lúc,
+     * giữ nguyên hướng vector trong suốt quá trình ramp. */
+    for (index = 0u; index < MOTOR_COUNT; index++) {
+        float delta = command_rpm[index] - target_rpm[index];
+        target_rpm[index] += (delta / max_delta) * step;
+    }
+}
+
 void control_set_wheel_rpm(const float rpm[MOTOR_COUNT])
 {
     uint8_t index;
@@ -358,7 +394,7 @@ void control_set_wheel_rpm(const float rpm[MOTOR_COUNT])
     }
     for (index = 0u; index < MOTOR_COUNT; index++) {
         float value = clampf(rpm[index], -MAX_WHEEL_RPM, MAX_WHEEL_RPM);
-        target_rpm[index] = value;
+        command_rpm[index] = value;
         if (value != 0.0f) {
             stop_latched = 0u;
         }
@@ -397,6 +433,7 @@ void control_step(float dt, uint8_t enabled)
     }
 
     pid_dt = dt > 0.05f ? 0.05f : dt;
+    update_ramp_targets(dt);
 
     if (manual_active) {
         if (fabsf(manual_duty) <= 0.0f) {
@@ -419,7 +456,7 @@ void control_step(float dt, uint8_t enabled)
         uint8_t any_target = 0u;
 
         for (index = 0u; index < MOTOR_COUNT; index++) {
-            if (target_rpm[index] != 0.0f) {
+            if (target_rpm[index] != 0.0f || command_rpm[index] != 0.0f) {
                 any_target = 1u;
             }
         }
@@ -472,7 +509,7 @@ uint8_t control_fault_reset_is_safe(void)
         return 0u;
     }
     for (index = 0u; index < MOTOR_COUNT; index++) {
-        if (target_rpm[index] != 0.0f) {
+        if (target_rpm[index] != 0.0f || command_rpm[index] != 0.0f) {
             return 0u;
         }
         if (fabsf(actual_rpm[index]) > FAULT_RESET_STOPPED_RPM) {
@@ -525,6 +562,7 @@ void control_set_manual(uint8_t index, float duty)
     if (!manual_active || manual_index != index) {
         manual_index = index;
         for (uint8_t i = 0u; i < MOTOR_COUNT; i++) {
+            command_rpm[i] = 0.0f;
             target_rpm[i] = 0.0f;
             pid_reset(&pids[i], actual_rpm[i]);
         }
@@ -555,6 +593,14 @@ void control_get_target_rpm(float out[MOTOR_COUNT])
     uint8_t index;
     for (index = 0u; index < MOTOR_COUNT; index++) {
         out[index] = target_rpm[index];
+    }
+}
+
+void control_get_command_rpm(float out[MOTOR_COUNT])
+{
+    uint8_t index;
+    for (index = 0u; index < MOTOR_COUNT; index++) {
+        out[index] = command_rpm[index];
     }
 }
 

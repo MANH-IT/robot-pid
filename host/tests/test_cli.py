@@ -231,3 +231,18 @@ def test_run_sign_check_all_reports_each_wheel(monkeypatch, capsys):
     assert [wheel for wheel, _ in link.manual] == [1, 2, 3, 4]
     output = capsys.readouterr().out
     assert "Đã thử: B1, B2, B3, B4" in output
+
+
+def test_parse_args_accepts_position_sync_options():
+    saved = sys.argv
+    sys.argv = ["main.py", "--pos-unsync", "--pos-sync-profile", "linear"]
+    try:
+        args = main.parse_args()
+    finally:
+        sys.argv = saved
+
+    config = RobotConfig()
+    main.apply_position_args(config, args)
+    assert args.pos_unsync is True
+    assert config.pos_sync is False
+    assert config.pos_sync_profile == "linear"

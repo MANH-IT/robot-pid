@@ -13,6 +13,8 @@ from robot_host.odometry import Pose
 from robot_host.position import (
     POSITION_SAMPLE_LIMIT,
     SlewLimiter,
+    _SyncTrajectory,
+    _make_sync_plan,
     apply_minimum_speed,
     limit_velocity,
     rotate_error,
@@ -25,6 +27,7 @@ from robot_host.sim_link import SimulatedLink
 
 def _config(tmp_path=None, **overrides):
     config = RobotConfig()
+    config.pos_sync = False
     config.pos_csv_dir = str(tmp_path) if tmp_path is not None else ""
     for name, value in overrides.items():
         setattr(config, name, value)
@@ -145,6 +148,10 @@ def test_position_csv_has_required_columns(tmp_path):
         "rpm3_actual",
         "rpm4_actual",
         "state",
+        "t_x",
+        "t_y",
+        "t_theta",
+        "dt_sync",
     ]
 
 
@@ -548,3 +555,66 @@ def test_position_async_csv_uses_finished_snapshot(monkeypatch):
 
     assert payloads == [(1, "goal")]
     assert controller.csv_path is None
+
+
+def test_sync_plan_shares_progress_across_axes(tmp_path):
+    config = _config(tmp_path, pos_sync=True, pos_sync_profile="trapezoid")
+    start = Pose(0.0, 0.0, 0.0)
+    goal = (0.6, 0.4, math.pi / 2.0)
+
+    plan = _make_sync_plan(start, goal, config, sync=True)
+    trajectory = _SyncTrajectory(start, goal, plan, sync=True)
+
+    assert plan.t_x > 0.0
+    assert plan.t_y > 0.0
+    assert plan.t_theta > 0.0
+    assert plan.dt_sync == pytest.approx(0.0)
+    assert plan.duration == pytest.approx(max(plan.t_x, plan.t_y, plan.t_theta))
+
+    mid = trajectory.sample(0.5 * plan.duration)
+    assert mid.x / plan.dx == pytest.approx(mid.y / plan.dy)
+    assert mid.y / plan.dy == pytest.approx(mid.theta / plan.dtheta)
+    assert math.hypot(mid.vx, mid.vy) > 0.0
+
+    end = trajectory.sample(plan.duration)
+    assert end.x == pytest.approx(goal[0])
+    assert end.y == pytest.approx(goal[1])
+    assert end.theta == pytest.approx(goal[2])
+    assert (end.vx, end.vy, end.omega) == (0.0, 0.0, 0.0)
+
+
+def test_unsynced_plan_reports_axis_skew(tmp_path):
+    config = _config(tmp_path, pos_sync=False, pos_sync_profile="trapezoid")
+    plan = _make_sync_plan(Pose(), (1.0, 0.0, math.pi / 2.0), config, sync=False)
+
+    moving = [value for value in (plan.t_x, plan.t_y, plan.t_theta) if value > 0.0]
+    assert plan.dt_sync == pytest.approx(max(moving) - min(moving))
+    assert plan.dt_sync > 0.0
+
+
+def test_line_trajectory_interpolates_theta_with_progress(tmp_path):
+    config = _config(tmp_path, pos_sync=False, pos_v_max=0.5)
+    controller = PositionController(config)
+
+    assert controller.begin_line(Pose(0.0, 0.0, 0.0), 1.0, 0.0, math.pi / 2.0) is True
+    sample = controller.trajectory.sample(0.5 * controller.trajectory.total_duration)
+
+    assert sample.theta == pytest.approx(math.pi / 4.0)
+
+
+def test_position_snapshot_exposes_sync_metadata(tmp_path):
+    config = _config(tmp_path, pos_sync=True)
+    controller = PositionController(config)
+    controller.begin_goal(Pose(), 0.5, 0.2, math.radians(30.0))
+
+    snapshot = controller.snapshot()
+
+    assert snapshot["sync_mode"] is True
+    assert snapshot["sync_profile"] == "trapezoid"
+    assert snapshot["sync"]["dt_sync"] == pytest.approx(0.0)
+    assert snapshot["sync"]["t_x"] > 0.0
+
+
+def test_config_rejects_unknown_sync_profile(tmp_path):
+    with pytest.raises(ValueError):
+        RobotConfig(pos_sync_profile="smooth")

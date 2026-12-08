@@ -2058,9 +2058,19 @@ class RobotGUI(object):
                 float(position.get("etheta_deg", 0.0)),
             )
         )
-        self.pos_time_var.set("thời gian %.2f s · %d Hz" % (
+        sync = position.get("sync") or {}
+        sync_text = "đồng bộ %s" % ("ON" if position.get("sync_mode") else "OFF")
+        if sync:
+            sync_text += " · t_x %.2f t_y %.2f t_θ %.2f · Δt_sync %.3f s" % (
+                float(sync.get("t_x", 0.0)),
+                float(sync.get("t_y", 0.0)),
+                float(sync.get("t_theta", 0.0)),
+                float(sync.get("dt_sync", 0.0)),
+            )
+        self.pos_time_var.set("thời gian %.2f s · %d Hz · %s" % (
             float(position.get("elapsed_s", 0.0)),
             int(1.0 / max(self.config.command_period_s, 1e-6)),
+            sync_text,
         ))
         self._position_reference = list(position.get("reference") or [])
         self._position_goal = position.get("goal")

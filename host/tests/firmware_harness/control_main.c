@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -153,6 +154,10 @@ static uint8_t assert_targets_zero(void)
     for (i = 0u; i < MOTOR_COUNT; i++) {
         CHECK(actual[i] == 0.0f);
     }
+    control_get_command_rpm(actual);
+    for (i = 0u; i < MOTOR_COUNT; i++) {
+        CHECK(actual[i] == 0.0f);
+    }
     return 0u;
 }
 
@@ -170,7 +175,7 @@ int main(void)
     /* Hợp đồng mới: lệnh khác 0 mở STOP latch ngay, không cần evidence encoder. */
     target[0] = 50.0f; target[1] = 0.0f; target[2] = 0.0f; target[3] = 0.0f;
     control_set_wheel_rpm(target);
-    control_get_target_rpm(actual);
+    control_get_command_rpm(actual);
     CHECK(actual[0] == 50.0f);
     CHECK(motor_set_calls == 0u);
     arm_encoder_evidence();
@@ -180,7 +185,8 @@ int main(void)
     }
     target[0] = 0.0f; target[1] = 100.0f; target[2] = 0.0f; target[3] = 0.0f;
     control_set_wheel_rpm(target);
-    run_steps(100u, 1u);
+    /* Ramp 100 RPM mất ~167 ms nên cần thêm thời gian mới đủ cửa sổ 1000 ms. */
+    run_steps(120u, 1u);
     CHECK(control_get_fault_code() == FAULT_ENCODER_FEEDBACK);
     CHECK(control_get_fault_wheel_mask() == 0x02u);
     CHECK(stop_calls > 0u);
@@ -215,7 +221,7 @@ int main(void)
     /* Hợp đồng mới: lệnh khác 0 mở STOP latch ngay, không cần evidence encoder. */
     target[0] = 50.0f; target[1] = 0.0f; target[2] = 0.0f; target[3] = 0.0f;
     control_set_wheel_rpm(target);
-    control_get_target_rpm(actual);
+    control_get_command_rpm(actual);
     CHECK(actual[0] == 50.0f);
     CHECK(control_is_stop_latched() == 0u);
     CHECK(motor_set_calls == 0u);
@@ -223,7 +229,7 @@ int main(void)
     /* Signal fault không chặn nhận setpoint, nhưng FRST phải bị từ chối. */
     stub_signal[MOTOR_M2] = 1u;
     control_set_wheel_rpm(target);
-    control_get_target_rpm(actual);
+    control_get_command_rpm(actual);
     CHECK(actual[0] == 50.0f);
     CHECK(control_fault_reset_is_safe() == 0u);
     stub_signal[MOTOR_M2] = 0u;
@@ -265,7 +271,7 @@ int main(void)
     run_steps(201u, 0u);
     target[0] = 50.0f; target[1] = 0.0f; target[2] = 0.0f; target[3] = 0.0f;
     control_set_wheel_rpm(target);
-    control_get_target_rpm(actual);
+    control_get_command_rpm(actual);
     CHECK(actual[0] == 50.0f);
     control_stop();
 
@@ -361,6 +367,33 @@ int main(void)
     run_steps(100u, 1u);
     CHECK(control_get_fault_code() == FAULT_ENCODER_FEEDBACK);
     CHECK(control_get_fault_wheel_mask() == 0x04u);
+    CHECK(assert_targets_zero() == 0u);
+
+    /* Ramp đồng bộ: 0 -> (100, 300, 100, 300) giữ nguyên tỉ lệ và cùng tới đích. */
+    control_init();
+    clear_stubs();
+    arm_encoder_evidence();
+    target[0] = 100.0f; target[1] = 300.0f; target[2] = 100.0f; target[3] = 300.0f;
+    control_set_wheel_rpm(target);
+    control_get_command_rpm(actual);
+    CHECK(actual[0] == 100.0f);
+    CHECK(actual[1] == 300.0f);
+    control_get_target_rpm(actual);
+    CHECK(actual[0] == 0.0f);
+    CHECK(actual[1] == 0.0f);
+    run_steps(10u, 1u);
+    control_get_target_rpm(actual);
+    CHECK(fabsf(actual[0] - 20.0f) < 0.01f);
+    CHECK(fabsf(actual[1] - 60.0f) < 0.01f);
+    CHECK(fabsf(actual[2] - 20.0f) < 0.01f);
+    CHECK(fabsf(actual[3] - 60.0f) < 0.01f);
+    run_steps(40u, 1u);
+    control_get_target_rpm(actual);
+    CHECK(fabsf(actual[0] - 100.0f) < 0.01f);
+    CHECK(fabsf(actual[1] - 300.0f) < 0.01f);
+    CHECK(fabsf(actual[2] - 100.0f) < 0.01f);
+    CHECK(fabsf(actual[3] - 300.0f) < 0.01f);
+    control_stop();
     CHECK(assert_targets_zero() == 0u);
 
     clear_stubs();

@@ -86,6 +86,10 @@ def parse_args():
     parser.add_argument("--pos-circle-radius", type=positive_float)
     parser.add_argument("--pos-circle-speed", type=positive_float)
     parser.add_argument("--pos-csv-dir", help="thư mục lưu CSV vị trí (mặc định thư mục hiện tại)")
+    parser.add_argument("--pos-unsync", action="store_true",
+                        help="tắt đồng bộ thời gian x/y/theta khi đi tới mục tiêu (so sánh CŨ)")
+    parser.add_argument("--pos-sync-profile", choices=("linear", "trapezoid"),
+                        help="biên dạng đồng bộ thời gian (mặc định trapezoid)")
     return parser.parse_args()
 
 
@@ -108,11 +112,14 @@ def apply_position_args(config, args):
         "pos_circle_radius",
         "pos_circle_speed",
         "pos_csv_dir",
+        "pos_sync_profile",
     )
     for name in names:
         value = getattr(args, name, None)
         if value is not None:
             setattr(config, name, value)
+    if getattr(args, "pos_unsync", False):
+        config.pos_sync = False
     config._validate()
 
 

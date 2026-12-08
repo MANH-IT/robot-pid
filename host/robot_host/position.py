@@ -40,7 +40,13 @@ CSV_HEADER = [
     "rpm3_actual",
     "rpm4_actual",
     "state",
+    "t_x",
+    "t_y",
+    "t_theta",
+    "dt_sync",
 ]
+
+SYNC_ACCEL_FRACTION = 0.25
 
 ReferencePose = namedtuple("ReferencePose", "x y theta vx vy omega")
 
@@ -103,6 +109,140 @@ def apply_minimum_omega(omega, omega_min):
     return omega
 
 
+def _profile_shape(profile):
+    """Trả (accel_fraction, peak_factor) cho biên dạng chuẩn hóa s(t).
+
+    linear   : tăng đều, đỉnh = 1.
+    trapezoid: 25% tăng tốc, 50% đều, 25% giảm tốc; đỉnh = 1/(1-0.25).
+    """
+    if str(profile) == "linear":
+        return 0.0, 1.0
+    fraction = SYNC_ACCEL_FRACTION
+    return fraction, 1.0 / (1.0 - fraction)
+
+
+def _axis_duration(distance, v_max, a_max, accel_fraction, peak_factor):
+    """Thời gian tối thiểu để một trục đi hết distance với v/a cho trước."""
+    distance = abs(float(distance))
+    if distance <= 0.0:
+        return 0.0
+    v_max = max(0.0, float(v_max))
+    a_max = max(0.0, float(a_max))
+    peak_factor = max(1.0, float(peak_factor))
+    duration = (peak_factor * distance / v_max) if v_max > 0.0 else 0.0
+    if accel_fraction > 0.0 and a_max > 0.0:
+        duration = max(
+            duration,
+            math.sqrt(peak_factor * distance / (accel_fraction * a_max)),
+        )
+    return duration
+
+
+def _profile_state(elapsed, duration, accel_fraction, peak_factor):
+    """Trả (s, ds/dt) của biên dạng chuẩn hóa, s đi từ 0 tới 1."""
+    duration = float(duration)
+    if duration <= 0.0:
+        return 1.0, 0.0
+    if elapsed <= 0.0:
+        return 0.0, 0.0
+    if elapsed >= duration:
+        return 1.0, 0.0
+    fraction = float(accel_fraction)
+    peak = float(peak_factor)
+    if fraction <= 0.0:
+        return elapsed / duration, 1.0 / duration
+    progress = elapsed / duration
+    if progress < fraction:
+        return 0.5 * (peak / fraction) * progress * progress, (peak / fraction) * progress / duration
+    if progress <= 1.0 - fraction:
+        return 0.5 * peak * fraction + peak * (progress - fraction), peak / duration
+    remaining = 1.0 - progress
+    return (
+        1.0 - 0.5 * (peak / fraction) * remaining * remaining,
+        (peak / fraction) * remaining / duration,
+    )
+
+
+SyncPlan = namedtuple(
+    "SyncPlan", "dx dy dtheta t_x t_y t_theta dt_sync duration accel_fraction peak_factor"
+)
+
+
+def _make_sync_plan(start, goal, config, sync):
+    """Lập kế hoạch thời gian cho từng trục và thời gian đồng bộ chung."""
+    dx = float(goal[0]) - float(start.x)
+    dy = float(goal[1]) - float(start.y)
+    dtheta = wrap_angle(float(goal[2]) - float(start.theta))
+    accel_fraction, peak_factor = _profile_shape(config.pos_sync_profile)
+    t_x = _axis_duration(dx, config.pos_v_max, config.pos_a_max, accel_fraction, peak_factor)
+    t_y = _axis_duration(dy, config.pos_v_max, config.pos_a_max, accel_fraction, peak_factor)
+    t_theta = _axis_duration(
+        dtheta, config.pos_omega_max, config.pos_alpha_max, accel_fraction, peak_factor
+    )
+    moving = [value for value in (t_x, t_y, t_theta) if value > 0.0]
+    duration = max(moving) if moving else 0.0
+    if sync or len(moving) < 2:
+        dt_sync = 0.0
+    else:
+        dt_sync = max(moving) - min(moving)
+    return SyncPlan(
+        dx, dy, dtheta, t_x, t_y, t_theta, dt_sync, duration, accel_fraction, peak_factor
+    )
+
+
+class _SyncTrajectory(object):
+    """Mục tiêu có thời gian: x/y/theta cùng chạy theo một s(t) chung."""
+
+    def __init__(self, start, goal, plan, sync):
+        self.kind = "goal"
+        self.start = (float(start.x), float(start.y), float(start.theta))
+        self.goal = (float(goal[0]), float(goal[1]), float(goal[2]))
+        self.plan = plan
+        self.sync = bool(sync)
+        self.total_duration = plan.duration
+
+    def sample(self, elapsed):
+        plan = self.plan
+        if plan.duration <= 0.0:
+            return ReferencePose(self.goal[0], self.goal[1], self.goal[2], 0.0, 0.0, 0.0)
+        if self.sync:
+            s, ds = _profile_state(
+                elapsed, plan.duration, plan.accel_fraction, plan.peak_factor
+            )
+            sx = sy = sth = s
+            dsx = dsy = dsth = ds
+        else:
+            sx, dsx = _profile_state(
+                elapsed, plan.t_x, plan.accel_fraction, plan.peak_factor
+            )
+            sy, dsy = _profile_state(
+                elapsed, plan.t_y, plan.accel_fraction, plan.peak_factor
+            )
+            sth, dsth = _profile_state(
+                elapsed, plan.t_theta, plan.accel_fraction, plan.peak_factor
+            )
+        x = self.start[0] + plan.dx * sx
+        y = self.start[1] + plan.dy * sy
+        theta = wrap_angle(self.start[2] + plan.dtheta * sth)
+        return ReferencePose(
+            x,
+            y,
+            theta,
+            plan.dx * dsx,
+            plan.dy * dsy,
+            plan.dtheta * dsth,
+        )
+
+    def is_finished(self, elapsed):
+        return elapsed >= self.total_duration
+
+    def final_pose(self):
+        return self.goal[0], self.goal[1]
+
+    def reference_points(self):
+        return [(self.start[0], self.start[1], self.start[2]), self.goal]
+
+
 class SlewLimiter(object):
     """Giới hạn gia tốc của lệnh vận tốc."""
 
@@ -145,24 +285,27 @@ class _PathTrajectory(object):
         self.segments = []
         self.total_duration = 0.0
         current = (float(start.x), float(start.y))
+        current_theta = float(start.theta)
         for waypoint in waypoints:
             target = (float(waypoint[0]), float(waypoint[1]))
             distance = math.hypot(target[0] - current[0], target[1] - current[1])
             heading = math.atan2(target[1] - current[1], target[0] - current[0]) if distance > 0.0 else 0.0
             duration = distance / self.speed if self.speed > 0.0 else 0.0
-            theta = heading if theta_mode == "heading" else float(waypoint[2]) if len(waypoint) > 2 else 0.0
+            theta = heading if theta_mode == "heading" else float(waypoint[2]) if len(waypoint) > 2 else current_theta
             self.segments.append(
                 {
                     "start": current,
                     "end": target,
                     "duration": duration,
                     "heading": heading,
+                    "theta_start": current_theta,
                     "theta": theta,
                     "begin": self.total_duration,
                 }
             )
             self.total_duration += duration
             current = target
+            current_theta = theta
 
     def sample(self, elapsed):
         if not self.segments:
@@ -178,7 +321,9 @@ class _PathTrajectory(object):
                 y = segment["start"][1] + (segment["end"][1] - segment["start"][1]) * ratio
                 vx = self.speed * math.cos(segment["heading"])
                 vy = self.speed * math.sin(segment["heading"])
-                return ReferencePose(x, y, segment["theta"], vx, vy, 0.0)
+                delta_theta = wrap_angle(segment["theta"] - segment["theta_start"])
+                theta = wrap_angle(segment["theta_start"] + delta_theta * ratio)
+                return ReferencePose(x, y, theta, vx, vy, 0.0)
         last = self.segments[-1]
         return ReferencePose(last["end"][0], last["end"][1], last["theta"], 0.0, 0.0, 0.0)
 
@@ -264,6 +409,7 @@ class PositionController(object):
         self.last_mono = None
         self.hold_since = None
         self.slew = SlewLimiter()
+        self.sync_info = {}
         self.samples = deque(maxlen=POSITION_SAMPLE_LIMIT)
         self.last_error = (0.0, 0.0, 0.0)
         self.metrics = {}
@@ -289,6 +435,7 @@ class PositionController(object):
         self.last_mono = self.start_mono
         self.hold_since = None
         self.slew.reset()
+        self.sync_info = {}
         self.samples = deque(maxlen=POSITION_SAMPLE_LIMIT)
         self.last_error = (0.0, 0.0, 0.0)
         self.metrics = {}
@@ -311,6 +458,10 @@ class PositionController(object):
             return False
         self._begin("goal", pose)
         self.goal = (x, y, wrap_angle(theta))
+        plan = _make_sync_plan(pose, self.goal, self.config, self.config.pos_sync)
+        self.sync_info = plan._asdict()
+        if self.config.pos_sync:
+            self.trajectory = _SyncTrajectory(pose, self.goal, plan, sync=True)
         return True
 
     def begin_line(self, pose, x, y, theta=0.0, relative=False, speed=None):
@@ -526,6 +677,10 @@ class PositionController(object):
             "rpm3_actual": actual[2],
             "rpm4_actual": actual[3],
             "state": state,
+            "t_x": float(self.sync_info.get("t_x", 0.0)),
+            "t_y": float(self.sync_info.get("t_y", 0.0)),
+            "t_theta": float(self.sync_info.get("t_theta", 0.0)),
+            "dt_sync": float(self.sync_info.get("dt_sync", 0.0)),
         }
 
     def update(self, pose, t_ms, rpm_actual, dt):
@@ -696,4 +851,7 @@ class PositionController(object):
             "metrics": dict(self.metrics),
             "csv_path": self.csv_path,
             "reference": self.reference_points(),
+            "sync": dict(self.sync_info),
+            "sync_mode": bool(self.config.pos_sync),
+            "sync_profile": str(self.config.pos_sync_profile),
         }
