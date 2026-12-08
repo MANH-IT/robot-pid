@@ -7,6 +7,7 @@ venv/
 .ruff_cache/
 firmware/.pio/
 *.csv
+!report/data/*.csv
 *.pt
 *.onnx
 *.engine

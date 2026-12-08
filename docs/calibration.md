@@ -32,10 +32,12 @@ Mã trả: `0` = dấu khớp, `1` = sai dấu hoặc không đủ hồi tiếp,
 
 ## 1. Kiểm tra chiều encoder và thứ tự bánh (bắt buộc trước khi cấp 12 V)
 
-Bánh phải kê cao. Hai cờ đảo **độc lập** cho từng bánh, hiện đều đang `0`:
+Bánh phải kê cao. Hai cờ đảo **độc lập** cho từng bánh. Giá trị hiện tại sau lần chạy thật 08/12:
 
-- `MOTOR_INVERT_MASK = 0x0u` — `firmware/include/board.h:29`, áp ở `firmware/src/motor.c:107`.
-- `ENCODER_INVERT_MASK = 0x0u` — `firmware/include/board.h:30`, các hằng số bánh ở `board.h:41` (FL), `:48` (FR), `:55` (RL), `:62` (RR), áp ở `firmware/src/encoder.c:135`.
+- `MOTOR_INVERT_MASK = 0x00u` — `firmware/include/board.h:34`.
+- `ENCODER_INVERT_MASK = 0x0Fu` — `firmware/include/board.h:35`, áp dụng ở `firmware/src/encoder.c:174-176`.
+
+> Đây là giả định từ việc lệnh tiến cho RPM hồi tiếp âm. **Vẫn phải xác nhận lại bằng quay tay** và cập nhật nếu kết quả khác.
 
 Bit mask: **FL/M1 = bit 0 = 0x1**, **FR/M2 = bit 1 = 0x2**, **RL/M3 = bit 2 = 0x4**, **RR/M4 = bit 3 = 0x8**. Muốn đảo bánh nào thì OR bit đó vào mask tương ứng (ví dụ FL + RR = `0x09`, cả 4 = `0x0F`). Nạp lại STM32 sau mỗi lần đổi.
 
@@ -46,7 +48,7 @@ Làm riêng cho từng bánh, theo đúng thứ tự:
 3. Lặp lại (a)+(b) cho FL, FR, RL, RR. Gửi `STOP` giữa các phép thử; firmware hiện chốt PWM = 0 cho tới khi có lệnh chuyển động mới.
 4. Kiểm tra đúng bánh nào là FL/FR/RL/RR. Nếu sai, đổi dây motor/encoder tương ứng, không đổi công thức động học.
 
-> **Quan trọng:** phản hồi dương (RPM âm khi duty dương, PID bão hòa ~333 RPM) là dấu encoder và chiều motor không khớp nhau. Firmware có `FAULT_RUNAWAY` (code 2) sẽ tự `halt_all()` sau 300 ms và gửi `F,2,<mask>`; lỗi này chỉ xóa bằng `FRST` khi bánh đã đứng yên. Đây là lớp bảo vệ, **không thay thế** việc hiệu chỉnh dấu đúng ở bước 1–2. Luôn kê bánh và có sẵn công tắc cắt 12 V.
+> **Quan trọng:** phản hồi dương (RPM âm khi duty dương, PID bão hòa ~333 RPM) là dấu encoder và chiều motor không khớp nhau. Firmware có `FAULT_RUNAWAY` (code 2): ngược dấu có target khác 0 được xác nhận sau **1000 ms**; target = 0 phải chờ hết **coastdown 800 ms**, sau đó vẫn quay > 80 RPM trong 1000 ms mới chốt. Lỗi chỉ xóa bằng `FRST` khi bánh đã đứng yên. Đây là lớp bảo vệ, **không thay thế** việc hiệu chỉnh dấu đúng ở bước 1–2. Luôn kê bánh và có sẵn công tắc cắt 12 V.
 
 > **Bánh 2 (FR) & 4 (RR):** firmware đã bật EXTI trên cả hai kênh A/B (PB10/PB11 và PB8/PB9) nên đếm **x4**, dùng chung `ENCODER_CPR = 1320`. Tuy nhiên giải mã mềm không có bộ lọc phần cứng như TIM2/TIM4: khi chạy 333 RPM hãy quan sát RPM có giật/nhiễu hay mất xung; nếu có, kiểm tra dây xoắn đôi, cầu chia áp và mức logic trước khi chỉnh PID.
 
@@ -121,6 +123,8 @@ Dùng bảng để:
 ## 4. Hiệu chỉnh PID
 
 Mục tiêu: thời gian xác lập < 0.3 s, overshoot < 10% với bước nhảy 100–150 RPM.
+
+> Firmware có ramp đồng bộ `SYNC_RAMP_RPM_PER_S = 600`. Bậc 100 RPM mất ~0,167 s chỉ để setpoint ramp; bậc 300 RPM mất 0,5 s. Đo PID **có ramp** giống điều kiện chạy thật; nếu cần nhận dạng PID thuần, tạm tăng ramp trong `robot_config.h`, đo, rồi trả lại 600.
 
 ### 4.1 Chuẩn bị
 

@@ -279,3 +279,15 @@ def test_sync_trial_sets_mode_and_starts_from_origin():
     assert calls[0] == ("pose", (0.0, 0.0, 0.0))
     assert calls[1][0] == "goal"
     assert calls[1][1] == (0.5, 0.3, math.radians(90.0))
+
+
+def test_write_drive_csv(tmp_path):
+    path = main._write_drive_csv(
+        str(tmp_path),
+        "step_100",
+        [(0.0, [1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0])],
+    )
+    assert path is not None
+    lines = open(path, encoding="utf-8").read().splitlines()
+    assert lines[0].startswith("t_s,rpm1_actual")
+    assert lines[1] == "0.000,1.00,2.00,3.00,4.00,5.00,6.00,7.00,8.00"

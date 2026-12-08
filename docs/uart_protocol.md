@@ -170,7 +170,7 @@ T,<t_ms>,<a1>,<a2>,<a3>,<a4>,<s1>,<s2>,<s3>,<s4>\n
 
 - `t_ms`: `HAL_GetTick()` (ms, uint32).
 - `a1..a4`: RPM thực của 4 bánh, **nhân 10**, kiểu số nguyên.
-- `s1..s4`: RPM đặt của 4 bánh, **nhân 10**, kiểu số nguyên.
+- `s1..s4`: RPM đặt **đã ramp** của 4 bánh, **nhân 10**, kiểu số nguyên. Giá trị này lấy từ `control_get_target_rpm()`; lệnh thô nằm ở `command_rpm` và không gửi qua telemetry.
 
 Ví dụ:
 
@@ -188,7 +188,7 @@ Sự kiện fault được gửi khi trạng thái latch thay đổi; khi fault 
 F,<code>,<mask>\n
 ```
 
-- `code = 0`: không có fault; `code = 1`: `FAULT_ENCODER_FEEDBACK`; `code = 2`: `FAULT_RUNAWAY` (RPM ngược dấu duty > 0,3 khi duty > 60 RPM, hoặc target = 0 mà RPM > 50, liên tục 300 ms).
+- `code = 0`: không có fault; `code = 1`: `FAULT_ENCODER_FEEDBACK`; `code = 2`: `FAULT_RUNAWAY`. Runaway được xác nhận sau `RUNAWAY_CONFIRM_MS = 1000 ms` khi RPM ngược dấu target > 60 RPM với duty > 0,3; hoặc khi target = 0, chờ hết `RUNAWAY_COASTDOWN_MS = 800 ms` rồi vẫn quay > 80 RPM trong 1000 ms.
 - `mask`: bit 0..3 tương ứng M1..M4, gửi ở hệ thập phân; ví dụ `5` là M1 + M3.
 - Sau `FRST` thành công, firmware gửi `F,0,0\n`. Firmware/host cũ bỏ qua dòng này.
 
@@ -214,7 +214,7 @@ O,<rx_dropped>,<line_overflow>\n
 
 - Firmware chỉ chạy PID khi đã nhận ít nhất một lệnh hợp lệ.
 - Nếu `now - last_valid_rx > 500 ms`, firmware:
-  - đặt setpoint 4 bánh = 0,
+  - đặt `command_rpm` và `target_rpm` 4 bánh = 0 (ramp bị bỏ qua, PWM về 0 ngay),
   - reset PID,
   - đặt cả 8 kênh RPWM/LPWM = 0,
   - tiếp tục gửi telemetry.

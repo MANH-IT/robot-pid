@@ -34,9 +34,9 @@ Host nối trực tiếp STM32 qua USB-UART có dây (CP2102/CH340 mức 3,3 V).
 
 1. GUI đặt vận tốc thân `(vx, vy, ω)` hoặc 4 RPM trực tiếp, hoặc duty PWM thủ công cho một bánh.
 2. Host tính động học nghịch → 4 RPM đặt, đóng gói `V,...` / `R,...` / `M,...`, gửi 50 Hz qua USB-UART.
-3. STM32 nhận UART ngắt từng byte, parser dòng lệnh, cập nhật setpoint.
-4. Mỗi 10 ms: đọc delta encoder, tính RPM thực, chạy 4 PID, xuất RPWM/LPWM.
-5. Mỗi 40 ms: gửi `T,...` gồm RPM thực và RPM đặt.
+3. STM32 nhận UART ngắt từng byte, parser dòng lệnh, cập nhật `command_rpm` (lệnh mong muốn).
+4. Mỗi 10 ms: ramp đồng bộ `command_rpm → target_rpm` với `SYNC_RAMP_RPM_PER_S`, đọc delta encoder, tính RPM thực, chạy 4 PID, xuất RPWM/LPWM.
+5. Mỗi 40 ms: gửi `T,...` gồm RPM thực và RPM đặt **đã ramp** (`control_get_target_rpm`).
 6. Khi latch fault đổi (và lặp mỗi 1 giây khi fault còn active), STM32 gửi `F,<code>,<mask>`; host/GUI hiện banner tương ứng. Tràn RX/line được báo bằng `O,<rx_dropped>,<line_overflow>`.
 7. Host parse telemetry, cập nhật đồ thị và odometry.
 8. Nếu quá 500 ms không có lệnh hợp lệ, STM32 dừng động cơ.
@@ -140,12 +140,13 @@ y += (vx·sinθ + vy·cosθ)·dt
 
 ## 9. Vòng điều khiển vị trí trên host
 
-Vòng ngoài chạy trong `RobotLink._update_telemetry()` mỗi lần telemetry tới (25 Hz): pose odometry → sai số đã xoay về thân robot → `(vx, vy, ω)` → chế độ `velocity` hiện có → host tự tính động học nghịch và gửi lệnh `R,...`; firmware
- vẫn giữ nguyên PID tốc độ 10 ms. Luật này nằm ở `host/robot_host/link.py:219-245`, không thêm lệnh/protocol mới.
+Vòng ngoài chạy trong `RobotLink._update_telemetry()` mỗi lần telemetry tới (25 Hz): pose odometry → sai số đã xoay về thân robot → `(vx, vy, ω)` → chế độ `velocity` hiện có → host tự tính động học nghịch và gửi lệnh `R,...`; firmware vẫn giữ nguyên PID tốc độ 10 ms. Luật này nằm ở `host/robot_host/link.py`, không thêm lệnh/protocol mới.
 
-`PositionController` hỗ trợ đi tới điểm, đường thẳng, hình vuông và đường tròn; điều khiển gồm feed-forward quỹ đạo, P trên sai số, clamp giữ hướng, tốc độ tối thiểu, slew rate, ngưỡng `pos_eps`/`pos_eps_theta_deg`, hold time và timeout: `host/robot_host/position.py:242-518`. Các tham số nằm trong `RobotConfig` (`host/robot_host/config.py:43-58`), có cờ CLI `--pos-*` (`host/main.py:68-95`) và tab GUI **VỊ TRÍ** (`host/robot_host/gui.py:1153`, `host/robot_host/gui.py:1751`).
+`PositionController` hỗ trợ đi tới điểm, đường thẳng, hình vuông và đường tròn; điều khiển gồm feed-forward quỹ đạo, P trên sai số, clamp giữ hướng, tốc độ tối thiểu, slew rate, ngưỡng `pos_eps`/`pos_eps_theta_deg`, hold time và timeout: `host/robot_host/position.py`.
 
-Mỗi lần kết thúc tự xuất CSV 18 cột qua `PositionController.export_csv()`; mapping lệnh vị trí của mô phỏng được đảo `vx/vy` để khớp chiều world của `SimulatedLink`: `host/robot_host/sim_link.py:53`. Lái tay, STOP, reset fault, stale telemetry hoặc latched safety đều gọi `abort()` trước khi phát lệnh, xem `host/robot_host/link.py:83-155` và `host/robot_host/link.py:270-286`.
+**Đồng bộ thời gian (mặc định):** `pos_sync=True`, `pos_sync_profile="trapezoid"`. `_make_sync_plan()` tính `t_x,t_y,t_theta` từ `v_max/a_max` và `ω_max/α_max`, rồi chọn `duration = max(t_x,t_y,t_theta)`. `_SyncTrajectory` cho cả ba trục chạy theo cùng `s(t)` (trapezoid: 25% tăng tốc, 50% đều, 25% giảm tốc) nên về đích cùng lúc. Chế độ cũ (`--pos-unsync`) cho mỗi trục một `s(t)` riêng và báo `dt_sync = max(t_x,t_y,t_theta) - min(...)`. Các tham số nằm trong `RobotConfig` (`host/robot_host/config.py`), có cờ CLI `--pos-sync-profile`, `--pos-unsync` (`host/main.py`) và tab GUI **VỊ TRÍ** (`host/robot_host/gui.py`).
+
+Mỗi lần kết thúc tự xuất CSV 22 cột qua `PositionController.export_csv()`, thêm `t_x,t_y,t_theta,dt_sync`; `dt_sync=0` khi đồng bộ. Lái tay, STOP, reset fault, stale telemetry hoặc latched safety đều gọi `abort()` trước khi phát lệnh, xem `host/robot_host/link.py`. Số liệu/hình mô phỏng và quy trình thử thật nằm trong `report/`.
 
 ## 10. Giới hạn và hướng phát triển
 
@@ -153,6 +154,7 @@ Mỗi lần kết thúc tự xuất CSV 18 cột qua `PositionController.export_
 - Chưa có E-STOP vật lý/cắt nguồn động cơ; `STOP` và timeout chỉ là dừng điều khiển, không thay thế mạch ngắt công suất.
 - Chưa có IMU; odometry sẽ trôi khi bánh trượt.
 - Vòng vị trí chạy trên host theo telemetry; firmware STM32 vẫn chỉ có vòng kín tốc độ.
+- Ramp đồng bộ nằm trong firmware (`SYNC_RAMP_RPM_PER_S = 600`); muốn đo PID thuần cần tạm tăng ramp hoặc nhận dạng riêng.
 - USB-UART có dây là kết nối duy nhất; timeout 500 ms vẫn bảo vệ robot khi mất kết nối.
 - Chế độ PWM thủ công chỉ điều khiển một bánh tại một thời điểm; các bánh còn lại dừng.
 - Có thể lưu PID vào flash hoặc thêm ROS 2 bridge.

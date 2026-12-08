@@ -100,15 +100,20 @@ Tab **VỊ TRÍ** điều khiển cascade trên host: nhập `x_d`, `y_d`, `θ_d
 **Hủy**. Card **HOME / VỊ TRÍ BAN ĐẦU** cho phép đặt `x0/y0/θ0`, lấy vị trí hiện tại
 làm HOME, về HOME, hoặc tự về HOME sau khi xong hình vuông/đường tròn. Tham số vòng
 ngoài chỉnh trực tiếp trên tab, mỗi lần chạy hiện sai số, thời gian, vọt lố/RMS và
-tự lưu CSV 18 cột. Bản đồ vẽ nét đứt quỹ đạo tham chiếu, mục tiêu và marker HOME;
-WASD/QE, `Space`, mất telemetry hoặc mất kết nối sẽ hủy mục tiêu.
+tự lưu CSV 22 cột (thêm `t_x,t_y,t_theta,dt_sync`). Mặc định **đồng bộ thời gian**:
+ba trục x/y/θ dùng chung một biên dạng `s(t)` nên về đích cùng lúc; dùng
+`--pos-unsync` để so sánh chế độ cũ. Bản đồ vẽ nét đứt quỹ đạo tham chiếu, mục tiêu
+và marker HOME; WASD/QE, `Space`, mất telemetry hoặc mất kết nối sẽ hủy mục tiêu.
 CLI tương đương: `python3 main.py --sim --pos-goal 1 0 0`,
-`--init-pose X Y THETA_DEG`, `--pos-shape square|circle`, `--pos-suite` (3 điểm +
-square + circle + về HOME). Cờ
+`--init-pose X Y THETA_DEG`, `--pos-shape square|circle`,
+`--pos-suite` (3 điểm + square + circle + về HOME; với `--sim` thêm 2 bài đồng bộ
+cũ/đồng bộ và 4 bài bậc tốc độ/ramp), `--pos-unsync`, `--pos-sync-profile linear|trapezoid`.
+Cờ
 `--pos-kpx`, `--pos-kpy`, `--pos-kp-theta`, `--pos-v-max`, `--pos-omega-max`,
 `--pos-v-min`, `--pos-omega-min`, `--pos-a-max`, `--pos-alpha-max`, `--pos-eps`,
 `--pos-eps-theta-deg`, `--pos-hold-time`, `--pos-timeout`, `--pos-circle-radius`,
 `--pos-circle-speed`, `--pos-csv-dir` ghi đè cấu hình; không sửa firmware.
+Số liệu, hình và quy trình thử robot thật nằm trong `report/`.
 Card **KẾT NỐI** chọn cổng serial và nút **Kết nối lại** ngay trong app. Tab **NHẬT KÝ**
 lọc theo mức (Info/Cảnh báo/Lỗi), tự cuộn, copy và xuất toàn bộ telemetry ra CSV.
 

@@ -1,7 +1,7 @@
 # THÔNG SỐ BÁO CÁO – Robot-PID
 
-- **Ngày:** 2026-12-02
-- **Nguồn:** giá trị đọc trực tiếp từ code trong working tree (chưa commit). Mỗi dòng có `file:line`.
+- **Ngày:** 2026-12-08
+- **Nguồn:** working tree sau GĐ5 (`61af7d0`); GĐ6 chỉ thêm tài liệu/hình. Số liệu mới nhất nằm ở `report/SO_LIEU.md`.
 - **Quy ước:** "Giá trị" là giá trị **thực tế trong code**, không phải giá trị lý thuyết. Chỗ nào chưa xác định trên robot thật ghi rõ **CHƯA XÁC ĐỊNH**.
 
 ---
@@ -33,7 +33,9 @@
 
 > Ghi chú: header firmware, parser host và nhãn GUI đã được sửa đồng bộ thành **25 Hz** (`firmware/src/protocol.h:9`, `host/robot_host/protocol.py:12`, `host/robot_host/gui.py`, `host/robot_host/sim_link.py`).
 
-### 2.1. Kết quả mô phỏng suite sau sửa (2026-12-02)
+### 2.1. Kết quả mô phỏng suite (bảng lịch sử 2026-12-02)
+
+> Bảng dưới giữ để đối chiếu lịch sử. Số liệu hiện hành 2026-12-08 (8 bài + bậc/ramp) nằm ở `report/SO_LIEU.md`.
 
 Lệnh: `cd host && python3 -u main.py --sim --monitor --pos-suite`.
 
@@ -46,7 +48,7 @@ Lệnh: `cd host && python3 -u main.py --sim --monitor --pos-suite`.
 | đường tròn `r=0.5 m` | `REACHED` | 0.007 | 0.4 | 17.22 | 0.0 | 0.129 |
 | về HOME `(0, 0, 0°)` | `REACHED` | 0.002 | 2.0 | 1.58 | 27.3 | 0.000 |
 
-Kiểm tra kèm: `python3 -m pytest -q` → `390 passed`; `pio run -d firmware` → SUCCESS (RAM 2080/20480, Flash 29276/65536).
+Kiểm tra kèm GĐ4–GĐ5: `python3 -m pytest -q` → `309 passed`; `ruff check host tools` pass; `pio run -d firmware` → SUCCESS (RAM 2100/20480, Flash 30060/65536). Số liệu mô phỏng mới nhất: `report/SO_LIEU.md`.
 
 ---
 
@@ -63,10 +65,10 @@ Kiểm tra kèm: `python3 -m pytest -q` → `390 passed`; `pio run -d firmware` 
 | Decode multiplier | `4.0` (x4) | `firmware/include/robot_config.h:45` |
 | CPR (dẫn xuất) | `11 × 30 × 4 = 1320` xung/vòng | `firmware/include/robot_config.h:46` |
 | Max wheel RPM | `333.0` | `firmware/include/robot_config.h:47` |
-| `MOTOR_INVERT_MASK` | `0x0` | `firmware/include/board.h:29` |
-| `ENCODER_INVERT_MASK` | `0x0` | `firmware/include/board.h:30` |
+| `MOTOR_INVERT_MASK` | `0x00` | `firmware/include/board.h:34` |
+| `ENCODER_INVERT_MASK` | `0x0F` (giả định, xác nhận bằng quay tay) | `firmware/include/board.h:35` |
 
-> **Quan trọng:** giá trị hình học là mặc định; comment code ghi "đo thực tế trước khi chạy PID" (`firmware/include/robot_config.h:35`). Giá trị **đo thực tế trên robot hiện tại: CHƯA XÁC ĐỊNH**. Hai mask đảo chiều: **CHƯA XÁC ĐỊNH** (đang `0x0`, không đổi trong review này).
+> **Quan trọng:** giá trị hình học là mặc định; comment code ghi "đo thực tế trước khi chạy PID" (`firmware/include/robot_config.h:35`). Giá trị **đo thực tế trên robot hiện tại: CHƯA XÁC ĐỊNH**. Mask đảo chiều đang dùng `ENCODER=0x0F`, `MOTOR=0x00` theo lần chạy thật 08/12; quay tay vẫn cần xác nhận lại.
 
 ---
 
@@ -77,11 +79,13 @@ Kiểm tra kèm: `python3 -m pytest -q` → `390 passed`; `pio run -d firmware` 
 | Encoder: target RPM tối thiểu để giám sát | `5.0` | `firmware/include/robot_config.h:51` |
 | Encoder: ngưỡng coi như "không quay" | `0.5` RPM | `firmware/include/robot_config.h:52` |
 | Encoder: thời gian mất feedback | `1000` ms | `firmware/include/robot_config.h:53` |
-| Runaway: xác nhận | `300` ms | `firmware/include/robot_config.h:55` |
-| Runaway: ngưỡng RPM | `60.0` | `firmware/include/robot_config.h:56` |
-| Runaway: ngưỡng duty | `0.3` | `firmware/include/robot_config.h:57` |
-| Runaway: RPM khi target = 0 | `50.0` | `firmware/include/robot_config.h:58` |
-| FRST: RPM coi là "đứng yên" | `2.0` | `firmware/include/robot_config.h:59` |
+| Runaway: xác nhận | `1000` ms | `firmware/include/robot_config.h:56` |
+| Runaway: ngưỡng RPM | `60.0` | `firmware/include/robot_config.h:57` |
+| Runaway: ngưỡng duty | `0.3` | `firmware/include/robot_config.h:58` |
+| Runaway: coastdown khi target = 0 | `800` ms | `firmware/include/robot_config.h:61` |
+| Runaway: RPM khi target = 0 | `80.0` | `firmware/include/robot_config.h:62` |
+| Ramp đồng bộ | `600` RPM/s | `firmware/include/robot_config.h:68` |
+| FRST: RPM coi là "đứng yên" | `2.0` | `firmware/include/robot_config.h:63` |
 
 Mã fault: `FAULT_ENCODER_FEEDBACK=0x01`, `FAULT_RUNAWAY=0x02` (`firmware/src/control.h:13-15`).
 
@@ -170,7 +174,10 @@ Mã fault: `FAULT_ENCODER_FEEDBACK=0x01`, `FAULT_RUNAWAY=0x02` (`firmware/src/co
 | `pos_hold_time` | `0.3` s | `host/robot_host/config.py:54` |
 | `pos_timeout` | `20.0` s | `host/robot_host/config.py:55` |
 | `pos_circle_radius` | `0.5` m | `host/robot_host/config.py:56` |
-| `pos_circle_speed` | `0.2` m/s | `host/robot_host/config.py:57` |
+| `pos_circle_speed` | `0.2` m/s | `host/robot_host/config.py:52` |
+| `pos_sync` | `True` | `host/robot_host/config.py:54` |
+| `pos_sync_profile` | `trapezoid` | `host/robot_host/config.py:55` |
+| `sync_ramp_rpm_per_s` | `600` | `host/robot_host/config.py:56` |
 | Serial port mặc định | `/dev/ttyUSB0` (Windows phải truyền `--port COM9`) | `host/main.py:29` |
 | Baud mặc định CLI | `230400` | `host/main.py:30` |
 

@@ -3,8 +3,11 @@
 - parse_args: parse command line arguments
 - main: khởi động link (serial/sim) và GUI hoặc monitor"""
 import argparse
+import csv
 import math
+import os
 import time
+from datetime import datetime
 
 from robot_host.config import RobotConfig
 from robot_host.gui import RobotGUI
@@ -177,7 +180,37 @@ def _wait_until_stopped(link, timeout=3.0, threshold=5.0):
     return False
 
 
-def _drive_trial(link, targets, label, duration=2.0):
+def _write_drive_csv(csv_dir, slug, samples):
+    if not csv_dir:
+        return None
+    os.makedirs(csv_dir, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    path = os.path.join(csv_dir, "drive_%s_%s.csv" % (slug, stamp))
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(
+            [
+                "t_s",
+                "rpm1_actual",
+                "rpm2_actual",
+                "rpm3_actual",
+                "rpm4_actual",
+                "rpm1_setpoint",
+                "rpm2_setpoint",
+                "rpm3_setpoint",
+                "rpm4_setpoint",
+            ]
+        )
+        for stamp_s, actual, setpoint in samples:
+            writer.writerow(
+                ["%.3f" % stamp_s]
+                + ["%.2f" % value for value in actual]
+                + ["%.2f" % value for value in setpoint]
+            )
+    return path
+
+
+def _drive_trial(link, targets, label, duration=2.0, csv_dir=None, slug=None):
     link.stop()
     _wait_until_stopped(link)
     link.release_motion_latch()
@@ -196,6 +229,7 @@ def _drive_trial(link, targets, label, duration=2.0):
             )
         time.sleep(0.02)
     link.stop()
+    path = _write_drive_csv(csv_dir, slug or "trial", samples) if samples else None
     if not samples:
         print("[SIM] %s: không có telemetry" % label)
         return
@@ -227,19 +261,33 @@ def _drive_trial(link, targets, label, duration=2.0):
     print("[SIM] %s" % label)
     for line in lines:
         print("[SIM]   " + line)
+    if path:
+        print("[SIM]   csv=%s" % path)
 
 
-def _run_simulation_trials(link):
+def _run_simulation_trials(link, csv_dir=None):
     print("[SIM] Bài bậc tốc độ 0 -> 100/200/300 RPM (tắt ramp mô phỏng)")
     saved_ramp = link.config.sync_ramp_rpm_per_s
     link.config.sync_ramp_rpm_per_s = 1.0e9
     try:
         for target in (100.0, 200.0, 300.0):
-            _drive_trial(link, (target, target, target, target), "bậc %.0f RPM" % target)
+            _drive_trial(
+                link,
+                (target, target, target, target),
+                "bậc %.0f RPM" % target,
+                csv_dir=csv_dir,
+                slug="step_%d" % int(target),
+            )
     finally:
         link.config.sync_ramp_rpm_per_s = saved_ramp
     print("[SIM] Bài ramp đồng bộ 0 -> (100, 300, 100, 300) RPM")
-    _drive_trial(link, (100.0, 300.0, 100.0, 300.0), "ramp 100/300/100/300")
+    _drive_trial(
+        link,
+        (100.0, 300.0, 100.0, 300.0),
+        "ramp 100/300/100/300",
+        csv_dir=csv_dir,
+        slug="ramp_sync",
+    )
 
 
 def run_monitor(link, args=None):
@@ -274,7 +322,10 @@ def run_monitor(link, args=None):
                 elif suite_index >= len(suite) and not suite_started:
                     print("[VỊ TRÍ] Đã chạy xong tất cả kịch bản.")
                     if args is not None and args.sim:
-                        _run_simulation_trials(link)
+                        _run_simulation_trials(
+                            link,
+                            args.pos_csv_dir if args is not None else None,
+                        )
                     return
             elif args is not None and not single_started:
                 started = False

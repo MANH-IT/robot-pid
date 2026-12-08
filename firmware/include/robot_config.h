@@ -88,8 +88,8 @@
 #define PID_KD_MAX          0.1f
 #define PID_OUT_MIN         (-1.0f)
 #define PID_OUT_MAX         (1.0f)
-#define PID_I_MIN           (-0.5f)
-#define PID_I_MAX           (0.5f)
+#define PID_I_MIN           (-1.0f)
+#define PID_I_MAX           (1.0f)
 #define PID_D_FILTER_ALPHA  0.30f
 #define DEADZONE_DEFAULT    0.08f
 
