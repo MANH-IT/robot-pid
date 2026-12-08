@@ -74,6 +74,13 @@ DIRECTION_KEYS = {
 }
 
 
+# Chiều rộng cố định (px) của cột trái và cột tab bên phải (màn hình >= 1600 px;
+# màn hình nhỏ hơn dùng bộ giá trị gọn hơn, xem _side_column_widths()).
+LEFT_COLUMN_WIDTH = 300
+RIGHT_COLUMN_WIDTH = 500
+LEFT_COLUMN_WIDTH_SMALL = 270
+RIGHT_COLUMN_WIDTH_SMALL = 450
+
 class RobotGUI(object):
     """Giao diện Tkinter điều khiển robot Mecanum:
     - Hiển thị telemetry, odometry, biểu đồ
@@ -1145,21 +1152,38 @@ class RobotGUI(object):
         if pulse_was_active:
             self._pulse_stop(status="Đã dừng (đổi giao diện)", send_stop=True)
 
+    def _side_column_widths(self):
+        """Độ rộng cột trái/phải: chọn một lần theo màn hình, không đổi khi chạy."""
+        try:
+            screen = int(self.root.winfo_screenwidth())
+        except tk.TclError:
+            screen = 1920
+        if screen >= 1600:
+            return LEFT_COLUMN_WIDTH, RIGHT_COLUMN_WIDTH
+        return LEFT_COLUMN_WIDTH_SMALL, RIGHT_COLUMN_WIDTH_SMALL
+
     def _build_body(self):
         """Xây dựng body: left (connection, motion, odometry), center (drive, telemetry), right (tabs)"""
         body = tk.Frame(self.root, bg=BG)
         body.grid(row=2, column=0, sticky="nsew", padx=16, pady=14)
         body.grid_rowconfigure(0, weight=1)
-        body.grid_columnconfigure(0, minsize=280)
+        # Cột trái/phải có chiều rộng CỐ ĐỊNH, chỉ cột giữa co giãn theo cửa sổ.
+        # Nếu để cột tự co theo nội dung, mỗi khi chuỗi số (odometry, bản đồ…)
+        # dài ra toàn bộ bố cục bị xếp lại; trên Windows phần cũ đôi khi không
+        # được vẽ lại kịp nên thấy giao diện bị "chồng 2 lớp".
+        left_width, right_width = self._side_column_widths()
+        body.grid_columnconfigure(0, minsize=left_width + 12, weight=0)
         body.grid_columnconfigure(1, weight=1)
-        body.grid_columnconfigure(2, minsize=350)
+        body.grid_columnconfigure(2, minsize=right_width + 12, weight=0)
 
-        left = tk.Frame(body, bg=BG)
-        left.grid(row=0, column=0, sticky="nsw", padx=(0, 12))
+        left = tk.Frame(body, bg=BG, width=left_width)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+        left.pack_propagate(False)
         center = tk.Frame(body, bg=BG)
         center.grid(row=0, column=1, sticky="nsew")
-        right = tk.Frame(body, bg=BG)
-        right.grid(row=0, column=2, sticky="nse", padx=(12, 0))
+        right = tk.Frame(body, bg=BG, width=right_width)
+        right.grid(row=0, column=2, sticky="nsew", padx=(12, 0))
+        right.pack_propagate(False)
 
         self._build_connection_card(left)
         self._build_motion_card(left)
@@ -1748,7 +1772,7 @@ class RobotGUI(object):
             kind="accent", size=9, padx=9, pady=5,
         ).pack(side="left")
         self._button(
-            home_actions, "Đặt vị trí hiện tại làm HOME", self._home_use_current,
+            home_actions, "Đặt HOME tại đây", self._home_use_current,
             size=9, padx=9, pady=5,
         ).pack(side="left", padx=(5, 0))
         self._button(
